@@ -625,6 +625,15 @@ pub fn default_manifest() -> Vec<ModelArtifactEntry> {
             "d72fe1d8ba6b2f95125da7fe4b21f04cdfe79d98958c702acf6e21090ad2fdb3",
             333_704_352,
         ),
+        orca_entry_tag(
+            "v0.8.0",
+            "owl-0.5b-iq3_xxs",
+            "Owl (0.5B IQ3_XXS, vMicroLM Atlas)",
+            "Qwen/Qwen2.5-0.5B-Instruct (24L, IQ3_XXS CUDA imatrix)",
+            "owl-0.5b-iq3_xxs.gguf",
+            "69659974e7f7e7c7ccb24d0434423a9361d7b36a9633716402c4c544bbd855c6",
+            333_704_992,
+        ),
         tiny_entry(
             "mink-xs-scout",
             "Mink XS Scout (135M)",
@@ -1440,7 +1449,7 @@ mod tests {
             ),
         ];
         let manifest = default_manifest();
-        assert_eq!(manifest.len(), expected.len() + 76);
+        assert_eq!(manifest.len(), expected.len() + 77);
         for (id, sha256, size_bytes, url) in expected {
             let entry =
                 get_manifest_entry(id).unwrap_or_else(|| panic!("missing manifest entry for {id}"));
@@ -1523,7 +1532,7 @@ mod tests {
     #[test]
     fn test_manifest_contains_all_models() {
         let manifest = default_manifest();
-        assert_eq!(manifest.len(), 87);
+        assert_eq!(manifest.len(), 88);
         for id in [
             MODEL_VIPER,
             MODEL_SKATE,

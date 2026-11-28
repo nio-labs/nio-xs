@@ -585,6 +585,75 @@ fn resolve_folio_lora(models_dir: &Path, folio: OwlFolio, is_xs: bool) -> Option
     }
 }
 
+pub fn extract_atlas_query_terms(query: &str) -> Vec<String> {
+    const STOP: &[&str] = &[
+        "the", "and", "for", "that", "this", "with", "from", "what", "who", "when", "where",
+        "why", "how", "was", "were", "are", "is", "can", "you", "tell", "about", "explain",
+        "does", "did", "built", "make", "made",
+    ];
+    query
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .map(|w| w.to_ascii_lowercase())
+        .filter(|w| w.len() >= 3 && !STOP.contains(&w.as_str()))
+        .collect()
+}
+
+pub fn retrieve_atlas_core(models_dir: &Path, query: &str, top_k: usize) -> Option<Vec<String>> {
+    use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
+
+    let titles_path = models_dir.join("atlas-core.titles");
+    let dat_path = models_dir.join("atlas-core.dat");
+    if !titles_path.is_file() || !dat_path.is_file() {
+        return None;
+    }
+
+    let terms = extract_atlas_query_terms(query);
+    if terms.is_empty() {
+        return Some(Vec::new());
+    }
+
+    let q_low = query.to_ascii_lowercase();
+    let tf = std::fs::File::open(&titles_path).ok()?;
+    let reader = BufReader::new(tf);
+    let mut scored: Vec<(usize, u64, usize)> = Vec::new();
+
+    for line in reader.lines().map_while(|l| l.ok()) {
+        let mut parts = line.splitn(3, '\t');
+        let (Some(off_s), Some(len_s), Some(title)) = (parts.next(), parts.next(), parts.next())
+        else {
+            continue;
+        };
+        let t_low = title.to_ascii_lowercase();
+        let mut score = 0usize;
+        for term in &terms {
+            if t_low.contains(term.as_str()) {
+                score += if t_low == *term { 5 } else { 2 };
+            }
+        }
+        if score > 0 && q_low.contains(&t_low) && t_low.len() >= 4 {
+            score += 4;
+        }
+        if score > 0 {
+            if let (Ok(off), Ok(len)) = (off_s.parse::<u64>(), len_s.parse::<usize>()) {
+                scored.push((score, off, len));
+            }
+        }
+    }
+
+    scored.sort_by(|a, b| b.0.cmp(&a.0));
+    let mut df = std::fs::File::open(&dat_path).ok()?;
+    let mut passages = Vec::new();
+    for (_, off, len) in scored.into_iter().take(top_k) {
+        if df.seek(SeekFrom::Start(off)).is_ok() {
+            let mut buf = vec![0u8; len.min(4096)];
+            if df.read_exact(&mut buf).is_ok() {
+                passages.push(String::from_utf8_lossy(&buf).trim().to_string());
+            }
+        }
+    }
+    Some(passages)
+}
+
 pub async fn run_owl_xs_cli(args: Vec<String>) -> Result<()> {
     run_owl_cli(true, args).await
 }
@@ -716,10 +785,38 @@ pub async fn run_owl_cli(is_xs: bool, args: Vec<String>) -> Result<()> {
         .await;
     }
 
+    let mut atlas_retrieved = false;
+    let mut atlas_passages: Vec<String> = Vec::new();
+    if folio == OwlFolio::Encyclopedia && context_block.is_empty() {
+        if let Some(passages) = retrieve_atlas_core(&models_dir, &prompt, 3) {
+            if passages.is_empty() {
+                if verbose {
+                    eprintln!("\x1b[1;33m[Atlas Fact Guard]\x1b[0m No matching entry in local atlas-core.");
+                }
+                println!("Not supported by local Atlas Knowledge Folio.");
+                return Ok(());
+            }
+            if verbose {
+                eprintln!(
+                    "\x1b[1;32m[Owl Atlas]\x1b[0m Retrieved {} passage(s) from atlas-core",
+                    passages.len()
+                );
+            }
+            atlas_retrieved = true;
+            atlas_passages = passages;
+        }
+    }
+
     let mut user_msg = String::new();
     if let Some(ref guard) = csv_guard {
         user_msg.push_str(guard);
         user_msg.push('\n');
+    }
+    if !atlas_passages.is_empty() {
+        user_msg.push_str("[Atlas Knowledge Folio — Retrieved Passages]\n");
+        for (idx, p) in atlas_passages.iter().enumerate() {
+            user_msg.push_str(&format!("[{}] {}\n\n", idx + 1, p));
+        }
     }
     if !context_block.is_empty() {
         user_msg.push_str("Context:\n");
@@ -734,6 +831,7 @@ pub async fn run_owl_cli(is_xs: bool, args: Vec<String>) -> Result<()> {
     );
     let is_grounded = explicit_folio.is_some_and(|f| matches!(f, OwlFolio::Encyclopedia | OwlFolio::Finance))
         || csv_guard.is_some()
+        || atlas_retrieved
         || !context_block.is_empty();
     let temp = if is_grounded { 0.0 } else { 0.60 };
 
@@ -783,6 +881,10 @@ mod tests {
         assert_eq!(
             trim_to_clean_chapter_end("Echo stepped forward. The night was filled with\n### Chapter 3: Next\nMore text"),
             "Echo stepped forward."
+        );
+        assert_eq!(
+            extract_atlas_query_terms("Who built Angkor Wat?"),
+            vec!["angkor".to_string(), "wat".to_string()]
         );
     }
 }
