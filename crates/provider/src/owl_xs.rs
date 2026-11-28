@@ -35,15 +35,15 @@ impl OwlFolio {
 
     pub fn system_prompt(self) -> &'static str {
         match self {
-            Self::Kids => "You are Owl XS (Kids Folio), a warm children's storyteller created by Nio Labs.",
+            Self::Kids => "You are Owl (Kids Folio), a warm children's storyteller created by Nio Labs. Write strictly in English.",
             Self::Encyclopedia => {
-                "You are Owl XS (Encyclopedia Folio), created by Nio Labs. Answer strictly from the provided passage or context. If the context does not contain the answer, say 'Not supported by passage.'"
+                "You are Owl (Encyclopedia Folio), created by Nio Labs. Answer strictly in English from the provided passage or context. If the context does not contain the answer, say 'Not supported by passage.'"
             }
             Self::Finance => {
-                "You are Owl XS (Finance Folio), created by Nio Labs. Analyze the financial data accurately using only verified numbers from [Atlas Math Guard] and the provided context."
+                "You are Owl (Finance Folio), created by Nio Labs. Analyze the financial data accurately in English using only verified numbers from [Atlas Math Guard] and the provided context."
             }
             Self::Novel => {
-                "You are Owl XS (Novel Folio), created by Nio Labs. Write vivid, emotionally grounded fiction consistent with any provided Story Bible."
+                "You are Owl (Novel Folio), created by Nio Labs. Write vivid, emotionally grounded fiction strictly in English, consistent with any provided Story Bible."
             }
         }
     }
@@ -101,6 +101,17 @@ async fn route_folio_and_chapters(engine: &mut AstEngine, prompt: &str) -> (OwlF
     parse_route_and_chapters(&raw)
 }
 
+pub fn strip_leading_chapter_heading(text: &str) -> String {
+    let trimmed = text.trim_start();
+    let first_line = trimmed.lines().next().unwrap_or("");
+    let norm = first_line.trim_start_matches(['#', '*', ' ']).to_ascii_lowercase();
+    if norm.starts_with("chapter ") {
+        trimmed[first_line.len()..].trim_start_matches(['\r', '\n']).to_string()
+    } else {
+        text.to_string()
+    }
+}
+
 async fn run_multi_chapter(
     engine: &mut AstEngine,
     folio: OwlFolio,
@@ -110,7 +121,7 @@ async fn run_multi_chapter(
     max_tokens_per_chapter: usize,
 ) -> Result<()> {
     let bible_prompt = format!(
-        "<|im_start|>system\n{}<|im_end|>\n<|im_start|>user\n{}Create a concise Story Bible (characters, setting) and a numbered {chapters}-chapter outline for:\n{prompt}<|im_end|>\n<|im_start|>assistant\n",
+        "<|im_start|>system\n{}<|im_end|>\n<|im_start|>user\n{}Create a concise Story Bible (characters, setting) and a numbered {chapters}-chapter outline in English for:\n{prompt}<|im_end|>\n<|im_start|>assistant\n",
         folio.system_prompt(),
         if context_block.is_empty() {
             String::new()
@@ -119,7 +130,7 @@ async fn run_multi_chapter(
         }
     );
     let mut bible_rx = engine
-        .generate_stream(bible_prompt, 384, 0.40, 0.90)
+        .generate_stream(bible_prompt, 384, 0.35, 0.85)
         .await?;
     let mut story_bible = String::new();
     while let Some(chunk) = bible_rx.recv().await {
@@ -132,23 +143,40 @@ async fn run_multi_chapter(
         let _ = std::io::Write::flush(&mut std::io::stdout());
         let ch_prompt = if ch == 1 {
             format!(
-                "<|im_start|>system\n{}<|im_end|>\n<|im_start|>user\n[Story Bible & Outline]\n{story_bible}\n\nWrite Chapter 1 of {chapters} (opening scene only).<|im_end|>\n<|im_start|>assistant\n",
+                "<|im_start|>system\n{}<|im_end|>\n<|im_start|>user\n[Story Bible & Outline]\n{story_bible}\n\nWrite ONLY the body prose for Chapter 1 of {chapters} (no chapter heading, strictly in English).<|im_end|>\n<|im_start|>assistant\n",
                 folio.system_prompt()
             )
         } else {
             format!(
-                "<|im_start|>system\n{}<|im_end|>\n<|im_start|>user\n[Story Bible & Outline]\n{story_bible}\n\n[Last Scene]\n{prev_ending}\n\nContinue immediately after [Last Scene] with Chapter {ch} of {chapters}. Advance the plot to new events and do NOT repeat earlier text.<|im_end|>\n<|im_start|>assistant\n",
+                "<|im_start|>system\n{}<|im_end|>\n<|im_start|>user\n[Story Bible & Outline]\n{story_bible}\n\n[Last Scene]\n{prev_ending}\n\nContinue immediately after [Last Scene] with ONLY the body prose for Chapter {ch} of {chapters} (no chapter heading, strictly in English, do not repeat earlier text).<|im_end|>\n<|im_start|>assistant\n",
                 folio.system_prompt()
             )
         };
         let mut ch_rx = engine
-            .generate_stream(ch_prompt, max_tokens_per_chapter, 0.72, 0.90)
+            .generate_stream(ch_prompt, max_tokens_per_chapter, 0.55, 0.85)
             .await?;
         let mut chapter_text = String::new();
+        let mut header_checked = false;
         while let Some(chunk) = ch_rx.recv().await {
-            print!("{chunk}");
-            let _ = std::io::Write::flush(&mut std::io::stdout());
             chapter_text.push_str(&chunk);
+            if !header_checked {
+                if chapter_text.contains('\n') || chapter_text.len() >= 80 {
+                    let cleaned = strip_leading_chapter_heading(&chapter_text);
+                    print!("{cleaned}");
+                    let _ = std::io::Write::flush(&mut std::io::stdout());
+                    chapter_text = cleaned;
+                    header_checked = true;
+                }
+            } else {
+                print!("{chunk}");
+                let _ = std::io::Write::flush(&mut std::io::stdout());
+            }
+        }
+        if !header_checked && !chapter_text.is_empty() {
+            let cleaned = strip_leading_chapter_heading(&chapter_text);
+            print!("{cleaned}");
+            let _ = std::io::Write::flush(&mut std::io::stdout());
+            chapter_text = cleaned;
         }
         println!();
         let tail_start = chapter_text
@@ -487,6 +515,10 @@ mod tests {
         assert_eq!(
             parse_route_and_chapters("encyclopedia"),
             (OwlFolio::Encyclopedia, 1)
+        );
+        assert_eq!(
+            strip_leading_chapter_heading("### Chapter 3: The First Star\nYuki looked up."),
+            "Yuki looked up."
         );
     }
 }
