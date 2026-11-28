@@ -669,6 +669,86 @@ pub fn retrieve_atlas_core(models_dir: &Path, query: &str, top_k: usize) -> Opti
     Some(passages)
 }
 
+pub async fn pull_lora_pack(target: &str) -> Result<()> {
+    let models_dir = nioxs_artifacts::resolve_models_dir();
+    let (release_tag, dest_subdir, prefix, names): (&str, &str, &str, &[&str]) = match target {
+        "owl" => (
+            "v0.8.0",
+            "owl_05b_loras",
+            "owl-0.5b",
+            &[
+                "folio-kids",
+                "folio-encyclopedia",
+                "folio-finance",
+                "folio-analyst",
+                "folio-novel",
+                "folio-romance",
+            ],
+        ),
+        "owl-xs" => (
+            "v0.8.0",
+            "owl_xs_loras",
+            "owl-xs-135m",
+            &[
+                "folio-kids",
+                "folio-encyclopedia",
+                "folio-finance",
+                "folio-analyst",
+                "folio-novel",
+                "folio-romance",
+            ],
+        ),
+        "mink-xs" | "meerkat-xs" => (
+            "v0.6.5",
+            "wave1_loras",
+            "tiny-builder-135m",
+            &[
+                "rust-cargo",
+                "python-async",
+                "typescript-node",
+                "cpp-c",
+                "java-kotlin",
+                "csharp-dotnet",
+                "bash-linux",
+                "swift-ios",
+                "php-laravel",
+            ],
+        ),
+        _ => return Ok(()),
+    };
+
+    let dest_dir = models_dir.join(dest_subdir);
+    std::fs::create_dir_all(&dest_dir)?;
+    let client = reqwest::Client::new();
+
+    for name in names {
+        let folder = format!("{prefix}.{name}");
+        if dest_dir.join(&folder).is_dir() {
+            continue;
+        }
+        let archive_name = format!("{folder}.tar.gz");
+        let url = format!(
+            "https://github.com/nio-labs/nio-xs-models/releases/download/{release_tag}/{archive_name}"
+        );
+        println!("Pulling LoRA {archive_name} ({release_tag})...");
+        let resp = client.get(&url).send().await?.error_for_status()?;
+        let bytes = resp.bytes().await?;
+        let tmp_tar = dest_dir.join(&archive_name);
+        std::fs::write(&tmp_tar, &bytes)?;
+        let status = std::process::Command::new("tar")
+            .args(["-xzf"])
+            .arg(&tmp_tar)
+            .arg("-C")
+            .arg(&dest_dir)
+            .status()?;
+        let _ = std::fs::remove_file(&tmp_tar);
+        if !status.success() {
+            anyhow::bail!("Failed to extract {archive_name}");
+        }
+    }
+    Ok(())
+}
+
 pub async fn run_owl_xs_cli(args: Vec<String>) -> Result<()> {
     run_owl_cli(true, args).await
 }

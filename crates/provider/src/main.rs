@@ -1105,6 +1105,9 @@ Environment: NIOXS_LISTEN (127.0.0.1:7460), NIOXS_DEVICE (auto|cpu|gpu), NIOXS_D
                 let _ = nioxs_artifacts::prompt_and_pull_if_needed(&entry.model_id, auto_yes)
                     .map_err(|e| format!("Failed to pull {}: {e}", entry.model_id))?;
             }
+            owl_xs::pull_lora_pack(&lowered)
+                .await
+                .map_err(|e| format!("Failed to pull LoRAs for {lowered}: {e}"))?;
             let (manifest_name, tag) = manifest_tag.unwrap_or(("pod_manifest.json", "v0.6.0"));
             let manifest_url = format!(
                 "https://github.com/nio-labs/nio-xs-models/releases/download/{tag}/{manifest_name}"
