@@ -112,6 +112,55 @@ pub fn strip_leading_chapter_heading(text: &str) -> String {
     }
 }
 
+pub fn trim_to_clean_chapter_end(text: &str) -> String {
+    let mut kept_lines = Vec::new();
+    for (idx, line) in text.lines().enumerate() {
+        let norm = line.trim_start_matches(['#', '*', ' ']).to_ascii_lowercase();
+        if idx > 0 && norm.starts_with("chapter ") {
+            break;
+        }
+        kept_lines.push(line);
+    }
+    let joined = kept_lines.join("\n");
+    let trimmed = joined.trim_end();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let last_char = trimmed.chars().last().unwrap_or(' ');
+    if matches!(last_char, '.' | '!' | '?' | '"' | '”') {
+        return trimmed.to_string();
+    }
+    if let Some(pos) = trimmed.rfind(['.', '!', '?']) {
+        let after = &trimmed[pos + 1..];
+        let quote_len = after
+            .chars()
+            .next()
+            .filter(|c| matches!(c, '"' | '”' | '\'' | '’'))
+            .map(|c| c.len_utf8())
+            .unwrap_or(0);
+        return trimmed[..pos + 1 + quote_len].to_string();
+    }
+    trimmed.to_string()
+}
+
+pub fn extract_chapter_beat(story_bible: &str, ch: usize) -> String {
+    let prefix_num = format!("{ch}.");
+    let prefix_ch = format!("chapter {ch}");
+    let mut lines = Vec::new();
+    for line in story_bible.lines() {
+        let low = line.trim_start_matches(['#', '*', '-', ' ']).to_ascii_lowercase();
+        let is_any_ch = low.starts_with("chapter ")
+            || low
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_digit() && low.contains('.'));
+        if !is_any_ch || low.starts_with(&prefix_num) || low.starts_with(&prefix_ch) {
+            lines.push(line);
+        }
+    }
+    lines.join("\n")
+}
+
 async fn run_multi_chapter(
     engine: &mut AstEngine,
     folio: OwlFolio,
@@ -141,51 +190,37 @@ async fn run_multi_chapter(
     for ch in 1..=chapters {
         println!("\n## Chapter {ch}\n");
         let _ = std::io::Write::flush(&mut std::io::stdout());
+        let scoped_bible = extract_chapter_beat(&story_bible, ch);
         let ch_prompt = if ch == 1 {
             format!(
-                "<|im_start|>system\n{}<|im_end|>\n<|im_start|>user\n[Story Bible & Outline]\n{story_bible}\n\nWrite ONLY the body prose for Chapter 1 of {chapters} (no chapter heading, strictly in English).<|im_end|>\n<|im_start|>assistant\n",
+                "<|im_start|>system\n{}<|im_end|>\n<|im_start|>user\n[Story Bible & Current Beat]\n{scoped_bible}\n\nWrite ONLY Chapter 1 of {chapters} in 2-3 complete paragraphs ending on a finished sentence (no chapter heading, strictly in English).<|im_end|>\n<|im_start|>assistant\n",
                 folio.system_prompt()
             )
         } else {
             format!(
-                "<|im_start|>system\n{}<|im_end|>\n<|im_start|>user\n[Story Bible & Outline]\n{story_bible}\n\n[Last Scene]\n{prev_ending}\n\nContinue immediately after [Last Scene] with ONLY the body prose for Chapter {ch} of {chapters} (no chapter heading, strictly in English, do not repeat earlier text).<|im_end|>\n<|im_start|>assistant\n",
+                "<|im_start|>system\n{}<|im_end|>\n<|im_start|>user\n[Story Bible & Current Beat]\n{scoped_bible}\n\n[Last Scene]\n{prev_ending}\n\nContinue immediately after [Last Scene] with ONLY Chapter {ch} of {chapters} in 2-3 complete paragraphs ending on a finished sentence (no chapter heading, strictly in English, do not repeat earlier text).<|im_end|>\n<|im_start|>assistant\n",
                 folio.system_prompt()
             )
         };
         let mut ch_rx = engine
             .generate_stream(ch_prompt, max_tokens_per_chapter, 0.55, 0.85)
             .await?;
-        let mut chapter_text = String::new();
-        let mut header_checked = false;
+        let mut raw_chapter = String::new();
         while let Some(chunk) = ch_rx.recv().await {
-            chapter_text.push_str(&chunk);
-            if !header_checked {
-                if chapter_text.contains('\n') || chapter_text.len() >= 80 {
-                    let cleaned = strip_leading_chapter_heading(&chapter_text);
-                    print!("{cleaned}");
-                    let _ = std::io::Write::flush(&mut std::io::stdout());
-                    chapter_text = cleaned;
-                    header_checked = true;
-                }
-            } else {
-                print!("{chunk}");
-                let _ = std::io::Write::flush(&mut std::io::stdout());
-            }
+            raw_chapter.push_str(&chunk);
         }
-        if !header_checked && !chapter_text.is_empty() {
-            let cleaned = strip_leading_chapter_heading(&chapter_text);
-            print!("{cleaned}");
-            let _ = std::io::Write::flush(&mut std::io::stdout());
-            chapter_text = cleaned;
-        }
-        println!();
-        let tail_start = chapter_text
+        let no_head = strip_leading_chapter_heading(&raw_chapter);
+        let clean_chapter = trim_to_clean_chapter_end(&no_head);
+        println!("{clean_chapter}");
+        let _ = std::io::Write::flush(&mut std::io::stdout());
+
+        let tail_start = clean_chapter
             .char_indices()
             .rev()
-            .nth(600)
+            .nth(500)
             .map(|(idx, _)| idx)
             .unwrap_or(0);
-        prev_ending = chapter_text[tail_start..].to_string();
+        prev_ending = clean_chapter[tail_start..].to_string();
     }
     Ok(())
 }
@@ -519,6 +554,10 @@ mod tests {
         assert_eq!(
             strip_leading_chapter_heading("### Chapter 3: The First Star\nYuki looked up."),
             "Yuki looked up."
+        );
+        assert_eq!(
+            trim_to_clean_chapter_end("Echo stepped forward. The night was filled with\n### Chapter 3: Next\nMore text"),
+            "Echo stepped forward."
         );
     }
 }
