@@ -205,22 +205,80 @@ async fn run_multi_chapter(
         let mut ch_rx = engine
             .generate_stream(ch_prompt, max_tokens_per_chapter, 0.55, 0.85)
             .await?;
-        let mut raw_chapter = String::new();
-        while let Some(chunk) = ch_rx.recv().await {
-            raw_chapter.push_str(&chunk);
-        }
-        let no_head = strip_leading_chapter_heading(&raw_chapter);
-        let clean_chapter = trim_to_clean_chapter_end(&no_head);
-        println!("{clean_chapter}");
-        let _ = std::io::Write::flush(&mut std::io::stdout());
+        let mut pending = String::new();
+        let mut chapter_text = String::new();
+        let mut header_done = false;
+        let mut hit_next_chapter = false;
 
-        let tail_start = clean_chapter
+        while let Some(chunk) = ch_rx.recv().await {
+            if hit_next_chapter {
+                continue;
+            }
+            pending.push_str(&chunk);
+            if !header_done {
+                if pending.contains('\n') || pending.len() >= 80 {
+                    pending = strip_leading_chapter_heading(&pending);
+                    header_done = true;
+                } else {
+                    continue;
+                }
+            }
+            // Stop cleanly if the model starts a subsequent chapter heading mid-stream.
+            if let Some(nl) = pending.find('\n') {
+                let after = pending[nl + 1..].trim_start_matches(['#', '*', ' ']).to_ascii_lowercase();
+                if after.starts_with("chapter ") {
+                    let before = &pending[..nl];
+                    let clean_tail = trim_to_clean_chapter_end(before);
+                    if !clean_tail.is_empty() {
+                        print!("{clean_tail}");
+                        let _ = std::io::Write::flush(&mut std::io::stdout());
+                        chapter_text.push_str(&clean_tail);
+                    }
+                    pending.clear();
+                    hit_next_chapter = true;
+                    continue;
+                }
+            }
+            // Stream each completed sentence immediately so output streams live and never ends mid-sentence.
+            while let Some(pos) = pending.find(['.', '!', '?']) {
+                let after = &pending[pos + 1..];
+                if after.is_empty() {
+                    break;
+                }
+                let extra = after
+                    .chars()
+                    .next()
+                    .filter(|c| matches!(c, '"' | '”' | '\'' | '’'))
+                    .map(|c| c.len_utf8())
+                    .unwrap_or(0);
+                let split_at = pos + 1 + extra;
+                let sentence: String = pending.drain(..split_at).collect();
+                print!("{sentence}");
+                let _ = std::io::Write::flush(&mut std::io::stdout());
+                chapter_text.push_str(&sentence);
+            }
+        }
+        if !hit_next_chapter && !pending.is_empty() {
+            let tail = if header_done {
+                trim_to_clean_chapter_end(&pending)
+            } else {
+                trim_to_clean_chapter_end(&strip_leading_chapter_heading(&pending))
+            };
+            if !tail.is_empty() {
+                print!("{tail}");
+                let _ = std::io::Write::flush(&mut std::io::stdout());
+                chapter_text.push_str(&tail);
+            }
+        }
+        println!();
+
+        let tail_start = chapter_text
             .char_indices()
             .rev()
             .nth(500)
             .map(|(idx, _)| idx)
             .unwrap_or(0);
-        prev_ending = clean_chapter[tail_start..].to_string();
+        prev_ending = chapter_text[tail_start..].to_string();
     }
     Ok(())
 }
