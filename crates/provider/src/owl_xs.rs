@@ -11,7 +11,9 @@ pub enum OwlFolio {
     Kids,
     Encyclopedia,
     Finance,
+    Analyst,
     Novel,
+    Romance,
 }
 
 impl OwlFolio {
@@ -20,7 +22,9 @@ impl OwlFolio {
             Self::Kids => "folio-kids",
             Self::Encyclopedia => "folio-encyclopedia",
             Self::Finance => "folio-finance",
+            Self::Analyst => "folio-analyst",
             Self::Novel => "folio-novel",
+            Self::Romance => "folio-romance",
         }
     }
 
@@ -28,8 +32,10 @@ impl OwlFolio {
         match self {
             Self::Kids => "Kids Folio",
             Self::Encyclopedia => "Encyclopedia Folio",
-            Self::Finance => "Finance / Analyst Folio",
+            Self::Finance => "Finance Folio",
+            Self::Analyst => "Analyst Folio",
             Self::Novel => "Novel Folio",
+            Self::Romance => "Romance Folio",
         }
     }
 
@@ -42,8 +48,14 @@ impl OwlFolio {
             Self::Finance => {
                 "You are Owl (Finance Folio), created by Nio Labs. Analyze the financial data accurately in English using only verified numbers from [Atlas Math Guard] and the provided context."
             }
+            Self::Analyst => {
+                "You are Owl (Analyst Folio), created by Nio Labs. Write structured, objective analysis strictly in English."
+            }
             Self::Novel => {
                 "You are Owl (Novel Folio), created by Nio Labs. Write vivid, emotionally grounded fiction strictly in English, consistent with any provided Story Bible."
+            }
+            Self::Romance => {
+                "You are Owl (Romance Folio), created by Nio Labs. Write emotionally grounded dialogue and narrative prose strictly in English."
             }
         }
     }
@@ -55,8 +67,10 @@ pub fn parse_folio_flag(flag: &str) -> Option<OwlFolio> {
         "encyclopedia" | "folio-encyclopedia" | "wiki" | "knowledge" => {
             Some(OwlFolio::Encyclopedia)
         }
-        "finance" | "folio-finance" | "analyst" | "csv" => Some(OwlFolio::Finance),
-        "novel" | "folio-novel" | "romance" | "fiction" => Some(OwlFolio::Novel),
+        "finance" | "folio-finance" | "csv" => Some(OwlFolio::Finance),
+        "analyst" | "folio-analyst" => Some(OwlFolio::Analyst),
+        "novel" | "folio-novel" | "fiction" => Some(OwlFolio::Novel),
+        "romance" | "folio-romance" => Some(OwlFolio::Romance),
         _ => None,
     }
 }
@@ -71,7 +85,9 @@ pub fn parse_route_and_chapters(raw: &str) -> (OwlFolio, usize) {
     let folio = match mode_tok.as_str() {
         "kids" => OwlFolio::Kids,
         "finance" => OwlFolio::Finance,
+        "analyst" => OwlFolio::Analyst,
         "novel" => OwlFolio::Novel,
+        "romance" => OwlFolio::Romance,
         _ => OwlFolio::Encyclopedia,
     };
     let chapters = parts
@@ -79,7 +95,8 @@ pub fn parse_route_and_chapters(raw: &str) -> (OwlFolio, usize) {
         .and_then(|s| s.trim_matches(|c: char| !c.is_ascii_digit()).parse::<usize>().ok())
         .unwrap_or(1)
         .clamp(1, 20);
-    let effective_chapters = if matches!(folio, OwlFolio::Kids | OwlFolio::Novel) {
+    let effective_chapters = if matches!(folio, OwlFolio::Kids | OwlFolio::Novel | OwlFolio::Romance)
+    {
         chapters
     } else {
         1
@@ -89,7 +106,7 @@ pub fn parse_route_and_chapters(raw: &str) -> (OwlFolio, usize) {
 
 async fn route_folio_and_chapters(engine: &mut AstEngine, prompt: &str) -> (OwlFolio, usize) {
     let route_prompt = format!(
-        "<|im_start|>system\nClassify the user request as '<mode> <chapters>' where mode is kids, encyclopedia, finance, or novel, and chapters is 1 for normal requests or 2-20 if the user asks for a multi-chapter or multi-page story.<|im_end|>\n<|im_start|>user\n{prompt}<|im_end|>\n<|im_start|>assistant\n"
+        "<|im_start|>system\nClassify the user request as '<mode> <chapters>' where mode is kids, encyclopedia, finance, analyst, novel, or romance, and chapters is 1 for normal requests or 2-20 if the user asks for a multi-chapter or multi-page story.<|im_end|>\n<|im_start|>user\n{prompt}<|im_end|>\n<|im_start|>assistant\n"
     );
     let Ok(mut rx) = engine.generate_stream(route_prompt, 6, 0.0, 1.0).await else {
         return (OwlFolio::Encyclopedia, 1);
@@ -677,8 +694,10 @@ pub async fn run_owl_cli(is_xs: bool, args: Vec<String>) -> Result<()> {
             }
             "--kids" => explicit_folio = Some(OwlFolio::Kids),
             "--encyclopedia" | "--wiki" => explicit_folio = Some(OwlFolio::Encyclopedia),
-            "--finance" | "--analyst" => explicit_folio = Some(OwlFolio::Finance),
-            "--novel" | "--romance" => explicit_folio = Some(OwlFolio::Novel),
+            "--finance" => explicit_folio = Some(OwlFolio::Finance),
+            "--analyst" => explicit_folio = Some(OwlFolio::Analyst),
+            "--novel" => explicit_folio = Some(OwlFolio::Novel),
+            "--romance" => explicit_folio = Some(OwlFolio::Romance),
             "--web" => force_web = true,
             "--verbose" | "-v" => verbose = true,
             "--cpu" => device_pref = DevicePreference::Cpu,
@@ -914,7 +933,8 @@ mod tests {
     #[test]
     fn test_folio_flag_and_route_chapters() {
         assert_eq!(parse_folio_flag("kids"), Some(OwlFolio::Kids));
-        assert_eq!(parse_folio_flag("analyst"), Some(OwlFolio::Finance));
+        assert_eq!(parse_folio_flag("analyst"), Some(OwlFolio::Analyst));
+        assert_eq!(parse_folio_flag("romance"), Some(OwlFolio::Romance));
         assert_eq!(parse_route_and_chapters("kids 1"), (OwlFolio::Kids, 1));
         assert_eq!(parse_route_and_chapters("novel 10"), (OwlFolio::Novel, 10));
         assert_eq!(parse_route_and_chapters("kids 25"), (OwlFolio::Kids, 20));
