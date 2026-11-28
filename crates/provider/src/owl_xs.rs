@@ -216,7 +216,10 @@ impl LlamaServerSession {
         }
         if let Some(lib_dir) = bin.parent() {
             let existing = std::env::var_os("LD_LIBRARY_PATH").unwrap_or_default();
-            let mut paths = vec![lib_dir.to_path_buf()];
+            let mut paths = vec![
+                lib_dir.to_path_buf(),
+                lib_dir.join("usr/lib/x86_64-linux-gnu"),
+            ];
             paths.extend(std::env::split_paths(&existing));
             if let Ok(joined) = std::env::join_paths(paths) {
                 cmd.env("LD_LIBRARY_PATH", joined);
