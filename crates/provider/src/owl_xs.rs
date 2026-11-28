@@ -161,14 +161,160 @@ pub fn extract_chapter_beat(story_bible: &str, ch: usize) -> String {
     lines.join("\n")
 }
 
+struct LlamaServerSession {
+    child: std::process::Child,
+    base_url: String,
+    client: reqwest::Client,
+}
+
+impl Drop for LlamaServerSession {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn find_llama_server_bin() -> Option<PathBuf> {
+    if let Ok(p) = std::env::var("NIOXS_LLAMA_SERVER") {
+        let pb = PathBuf::from(p);
+        if pb.is_file() {
+            return Some(pb);
+        }
+    }
+    let home = std::env::var_os("HOME").map(PathBuf::from)?;
+    let candidate = home.join(".nioxs/bin/llama-runner/llama-server");
+    candidate.is_file().then_some(candidate)
+}
+
+impl LlamaServerSession {
+    async fn start(model_path: &Path, lora_dir: Option<&Path>) -> Result<Self> {
+        let bin = find_llama_server_bin()
+            .ok_or_else(|| anyhow::anyhow!("llama-server binary not found"))?;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+        let port = listener.local_addr()?.port();
+        drop(listener);
+
+        let mut cmd = std::process::Command::new(&bin);
+        cmd.args([
+            "-m",
+            model_path.to_str().unwrap_or_default(),
+            "--host",
+            "127.0.0.1",
+            "--port",
+            &port.to_string(),
+            "-c",
+            "4096",
+            "-ngl",
+            "0",
+            "--log-disable",
+        ]);
+        if let Some(ldir) = lora_dir {
+            let gguf = ldir.join("adapter_model.gguf");
+            if gguf.is_file() {
+                cmd.arg("--lora").arg(gguf.to_str().unwrap_or_default());
+            }
+        }
+        if let Some(lib_dir) = bin.parent() {
+            let existing = std::env::var_os("LD_LIBRARY_PATH").unwrap_or_default();
+            let mut paths = vec![lib_dir.to_path_buf()];
+            paths.extend(std::env::split_paths(&existing));
+            if let Ok(joined) = std::env::join_paths(paths) {
+                cmd.env("LD_LIBRARY_PATH", joined);
+            }
+        }
+        cmd.stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+
+        let child = cmd.spawn().context("Failed to spawn llama-server")?;
+        let base_url = format!("http://127.0.0.1:{port}");
+        let client = reqwest::Client::new();
+        let sess = Self {
+            child,
+            base_url,
+            client,
+        };
+
+        let health_url = format!("{}/health", sess.base_url);
+        for _ in 0..150 {
+            if let Ok(resp) = sess.client.get(&health_url).send().await {
+                if resp.status().is_success() {
+                    return Ok(sess);
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        anyhow::bail!("llama-server did not become ready within 15s")
+    }
+
+    async fn stream_completion(
+        &self,
+        prompt: &str,
+        max_tokens: usize,
+        temperature: f64,
+        top_p: f64,
+    ) -> Result<tokio::sync::mpsc::Receiver<String>> {
+        use futures_util::StreamExt;
+
+        let url = format!("{}/completion", self.base_url);
+        let body = serde_json::json!({
+            "prompt": prompt,
+            "n_predict": max_tokens,
+            "temperature": temperature,
+            "top_p": top_p,
+            "top_k": 40,
+            "repeat_penalty": 1.15,
+            "cache_prompt": true,
+            "stream": true,
+            "stop": ["<|im_end|>"]
+        });
+        let resp = self
+            .client
+            .post(&url)
+            .json(&body)
+            .send()
+            .await?
+            .error_for_status()?;
+
+        let (tx, rx) = tokio::sync::mpsc::channel(64);
+        tokio::spawn(async move {
+            let mut stream = resp.bytes_stream();
+            let mut buf = String::new();
+            while let Some(item) = stream.next().await {
+                let Ok(bytes) = item else { break };
+                buf.push_str(&String::from_utf8_lossy(&bytes));
+                while let Some(nl) = buf.find('\n') {
+                    let line = buf[..nl].trim().to_string();
+                    buf.drain(..=nl);
+                    if let Some(json_str) = line.strip_prefix("data: ") {
+                        if let Ok(val) = serde_json::from_str::<serde_json::Value>(json_str) {
+                            if let Some(c) = val.get("content").and_then(|v| v.as_str()) {
+                                if !c.is_empty() && tx.send(c.to_string()).await.is_err() {
+                                    return;
+                                }
+                            }
+                            if val.get("stop").and_then(|v| v.as_bool()) == Some(true) {
+                                return;
+                            }
+                        }
+                    }
+                }
+            }
+        });
+        Ok(rx)
+    }
+}
+
 async fn run_multi_chapter(
     engine: &mut AstEngine,
+    model_path: &Path,
+    lora_path: Option<&Path>,
     folio: OwlFolio,
     prompt: &str,
     context_block: &str,
     chapters: usize,
     max_tokens_per_chapter: usize,
 ) -> Result<()> {
+    let server = LlamaServerSession::start(model_path, lora_path).await.ok();
     let bible_prompt = format!(
         "<|im_start|>system\n{}<|im_end|>\n<|im_start|>user\n{}Create a concise Story Bible (characters, setting) and a numbered {chapters}-chapter outline in English for:\n{prompt}<|im_end|>\n<|im_start|>assistant\n",
         folio.system_prompt(),
@@ -178,9 +324,11 @@ async fn run_multi_chapter(
             format!("Context:\n{context_block}\n\n")
         }
     );
-    let mut bible_rx = engine
-        .generate_stream(bible_prompt, 384, 0.35, 0.85)
-        .await?;
+    let mut bible_rx = if let Some(ref srv) = server {
+        srv.stream_completion(&bible_prompt, 384, 0.35, 0.85).await?
+    } else {
+        engine.generate_stream(bible_prompt, 384, 0.35, 0.85).await?
+    };
     let mut story_bible = String::new();
     while let Some(chunk) = bible_rx.recv().await {
         story_bible.push_str(&chunk);
@@ -202,9 +350,13 @@ async fn run_multi_chapter(
                 folio.system_prompt()
             )
         };
-        let mut ch_rx = engine
-            .generate_stream(ch_prompt, max_tokens_per_chapter, 0.55, 0.85)
-            .await?;
+        let mut ch_rx = if let Some(ref srv) = server {
+            srv.stream_completion(&ch_prompt, max_tokens_per_chapter, 0.55, 0.85).await?
+        } else {
+            engine
+                .generate_stream(ch_prompt, max_tokens_per_chapter, 0.55, 0.85)
+                .await?
+        };
         let mut pending = String::new();
         let mut chapter_text = String::new();
         let mut header_done = false;
@@ -259,10 +411,23 @@ async fn run_multi_chapter(
             }
         }
         if !hit_next_chapter && !pending.is_empty() {
-            let tail = if header_done {
-                trim_to_clean_chapter_end(&pending)
+            let candidate = if header_done {
+                pending.trim_end().to_string()
             } else {
-                trim_to_clean_chapter_end(&strip_leading_chapter_heading(&pending))
+                strip_leading_chapter_heading(&pending).trim_end().to_string()
+            };
+            let ends_cleanly = candidate
+                .chars()
+                .last()
+                .is_some_and(|c| matches!(c, '.' | '!' | '?' | '"' | '”'));
+            let tail = if ends_cleanly {
+                candidate
+            } else if let Some(pos) = candidate.rfind(['.', '!', '?']) {
+                trim_to_clean_chapter_end(&candidate[..=pos])
+            } else if chapter_text.is_empty() {
+                candidate
+            } else {
+                String::new()
             };
             if !tail.is_empty() {
                 print!("{tail}");
@@ -540,6 +705,8 @@ pub async fn run_owl_cli(is_xs: bool, args: Vec<String>) -> Result<()> {
     if chapters > 1 {
         return run_multi_chapter(
             &mut engine,
+            &model_path,
+            lora_path.as_deref(),
             folio,
             &prompt,
             &context_block,
