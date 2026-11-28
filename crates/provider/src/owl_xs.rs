@@ -860,6 +860,41 @@ pub async fn run_owl_cli(is_xs: bool, args: Vec<String>) -> Result<()> {
     let mut rx = engine
         .generate_stream(formatted, max_tokens, temp, 0.90)
         .await?;
+    let auto_web_eligible =
+        !atlas_passages.is_empty() && !force_web && context_block.is_empty();
+    if auto_web_eligible {
+        let mut initial = String::new();
+        while let Some(chunk) = rx.recv().await {
+            initial.push_str(&chunk);
+        }
+        if initial
+            .trim()
+            .to_ascii_lowercase()
+            .contains("not supported by passage")
+        {
+            if verbose {
+                eprintln!("\x1b[1;36m[Owl Web Scout]\x1b[0m atlas-core passage did not answer -> searching web for: {prompt}");
+            }
+            let web_out = crate::meerkat::execute_tool("web_search", &prompt).await;
+            if !web_out.trim().is_empty() && !web_out.starts_with("web_search error") {
+                let web_prompt = format!(
+                    "<|im_start|>system\n{}<|im_end|>\n<|im_start|>user\n[Owl Web Scout — Live Search Results]\n{web_out}\n\n{prompt}<|im_end|>\n<|im_start|>assistant\n",
+                    folio.system_prompt()
+                );
+                let mut web_rx = engine
+                    .generate_stream(web_prompt, max_tokens, 0.0, 0.90)
+                    .await?;
+                while let Some(chunk) = web_rx.recv().await {
+                    print!("{chunk}");
+                    let _ = std::io::Write::flush(&mut std::io::stdout());
+                }
+                println!();
+                return Ok(());
+            }
+        }
+        println!("{initial}");
+        return Ok(());
+    }
     while let Some(chunk) = rx.recv().await {
         print!("{chunk}");
         let _ = std::io::Write::flush(&mut std::io::stdout());
