@@ -530,20 +530,15 @@ fn resolve_owl_paths(models_dir: &Path, is_xs: bool) -> Result<(PathBuf, PathBuf
                 models_dir.display()
             )
         })?;
-        let model = [
-            models_dir.join("owl-xs-135m-q4_k_m.gguf"),
-            models_dir.join("orca-xs-lead-135m-q4_k_m.gguf"),
-            models_dir.join("mink-xs-scout-135m-q4_k_m.gguf"),
-            models_dir.join("baby-meerkat-scout-135m-q4_k_m.gguf"),
-        ]
-        .into_iter()
-        .find(|p| p.is_file())
-        .ok_or_else(|| {
-            anyhow::anyhow!(
-                "Could not locate Owl XS 135M GGUF in {} (run `nioxs pull owl-xs`)",
-                models_dir.display()
-            )
-        })?;
+        let model = [models_dir.join("owl-xs-135m-q4_k_m.gguf")]
+            .into_iter()
+            .find(|p| p.is_file())
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "Could not locate owl-xs-135m-q4_k_m.gguf in {} (run `nioxs pull owl-xs`)",
+                    models_dir.display()
+                )
+            })?;
         return Ok((model, tok));
     }
 

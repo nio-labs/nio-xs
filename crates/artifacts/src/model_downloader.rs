@@ -636,6 +636,15 @@ pub fn default_manifest() -> Vec<ModelArtifactEntry> {
         ),
         orca_entry_tag(
             "v0.8.0",
+            "owl-xs-135m",
+            "Owl XS (135M, vMicroLM Atlas)",
+            "SmolLM2-135M-Instruct (30L, Q4_K_M)",
+            "owl-xs-135m-q4_k_m.gguf",
+            "62c2d06910774604c8d115075e1e967906a6872ee072810989a44b66e992552e",
+            105_454_016,
+        ),
+        orca_entry_tag(
+            "v0.8.0",
             "atlas-core-titles",
             "Atlas Core Knowledge Index (286k SimpleWiki)",
             "Simple English Wikipedia title offset index",
@@ -1467,7 +1476,7 @@ mod tests {
             ),
         ];
         let manifest = default_manifest();
-        assert_eq!(manifest.len(), expected.len() + 79);
+        assert_eq!(manifest.len(), expected.len() + 80);
         for (id, sha256, size_bytes, url) in expected {
             let entry =
                 get_manifest_entry(id).unwrap_or_else(|| panic!("missing manifest entry for {id}"));
@@ -1550,7 +1559,7 @@ mod tests {
     #[test]
     fn test_manifest_contains_all_models() {
         let manifest = default_manifest();
-        assert_eq!(manifest.len(), 90);
+        assert_eq!(manifest.len(), 91);
         for id in [
             MODEL_VIPER,
             MODEL_SKATE,
