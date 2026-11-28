@@ -634,6 +634,24 @@ pub fn default_manifest() -> Vec<ModelArtifactEntry> {
             "69659974e7f7e7c7ccb24d0434423a9361d7b36a9633716402c4c544bbd855c6",
             333_704_992,
         ),
+        orca_entry_tag(
+            "v0.8.0",
+            "atlas-core-titles",
+            "Atlas Core Knowledge Index (286k SimpleWiki)",
+            "Simple English Wikipedia title offset index",
+            "atlas-core.titles",
+            "6986822807d192a80dc69fa6b7a86eed59ef82530b7651f19eae65bfdb8b4720",
+            8_845_595,
+        ),
+        orca_entry_tag(
+            "v0.8.0",
+            "atlas-core-dat",
+            "Atlas Core Knowledge Pack (286k SimpleWiki)",
+            "Simple English Wikipedia lead summaries",
+            "atlas-core.dat",
+            "045f95bc9476d7853af37a94c0ddc495f2bb4d5a3446f6b66b7096b5b2c6360e",
+            176_188_198,
+        ),
         tiny_entry(
             "mink-xs-scout",
             "Mink XS Scout (135M)",
@@ -1449,7 +1467,7 @@ mod tests {
             ),
         ];
         let manifest = default_manifest();
-        assert_eq!(manifest.len(), expected.len() + 77);
+        assert_eq!(manifest.len(), expected.len() + 79);
         for (id, sha256, size_bytes, url) in expected {
             let entry =
                 get_manifest_entry(id).unwrap_or_else(|| panic!("missing manifest entry for {id}"));
@@ -1532,7 +1550,7 @@ mod tests {
     #[test]
     fn test_manifest_contains_all_models() {
         let manifest = default_manifest();
-        assert_eq!(manifest.len(), 88);
+        assert_eq!(manifest.len(), 90);
         for id in [
             MODEL_VIPER,
             MODEL_SKATE,

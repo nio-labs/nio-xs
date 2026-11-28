@@ -668,6 +668,7 @@ pub async fn run_owl_cli(is_xs: bool, args: Vec<String>) -> Result<()> {
     let mut prompt_parts: Vec<String> = Vec::new();
     let mut max_tokens: usize = 512;
     let mut verbose = false;
+    let mut force_web = false;
     let mut device_pref = DevicePreference::Auto;
 
     let mut i = 0;
@@ -675,7 +676,7 @@ pub async fn run_owl_cli(is_xs: bool, args: Vec<String>) -> Result<()> {
         match args[i].as_str() {
             "-h" | "--help" => {
                 println!(
-                    "Usage: nioxs owl [--kids|--encyclopedia|--finance|--novel] [--chapters <N>] [--folio <name>] [--context <text>] [--file <path>] [-n <max_tokens>] [--verbose] <prompt>"
+                    "Usage: nioxs owl [--kids|--encyclopedia|--finance|--novel] [--chapters <N>] [--web] [--folio <name>] [--context <text>] [--file <path>] [-n <max_tokens>] [--verbose] <prompt>"
                 );
                 return Ok(());
             }
@@ -683,6 +684,7 @@ pub async fn run_owl_cli(is_xs: bool, args: Vec<String>) -> Result<()> {
             "--encyclopedia" | "--wiki" => explicit_folio = Some(OwlFolio::Encyclopedia),
             "--finance" | "--analyst" => explicit_folio = Some(OwlFolio::Finance),
             "--novel" | "--romance" => explicit_folio = Some(OwlFolio::Novel),
+            "--web" => force_web = true,
             "--verbose" | "-v" => verbose = true,
             "--cpu" => device_pref = DevicePreference::Cpu,
             "--gpu" => device_pref = DevicePreference::Gpu,
@@ -790,23 +792,37 @@ pub async fn run_owl_cli(is_xs: bool, args: Vec<String>) -> Result<()> {
 
     let mut atlas_retrieved = false;
     let mut atlas_passages: Vec<String> = Vec::new();
-    if folio == OwlFolio::Encyclopedia && context_block.is_empty() {
-        if let Some(passages) = retrieve_atlas_core(&models_dir, &prompt, 3) {
-            if passages.is_empty() {
+    let mut web_block = String::new();
+    if (folio == OwlFolio::Encyclopedia && context_block.is_empty()) || force_web {
+        if !force_web {
+            if let Some(passages) = retrieve_atlas_core(&models_dir, &prompt, 3) {
+                if !passages.is_empty() {
+                    if verbose {
+                        eprintln!(
+                            "\x1b[1;32m[Owl Atlas]\x1b[0m Retrieved {} passage(s) from atlas-core",
+                            passages.len()
+                        );
+                    }
+                    atlas_retrieved = true;
+                    atlas_passages = passages;
+                }
+            }
+        }
+        if !atlas_retrieved {
+            if verbose {
+                eprintln!("\x1b[1;36m[Owl Web Scout]\x1b[0m Searching web for: {prompt}");
+            }
+            let web_out = crate::meerkat::execute_tool("web_search", &prompt).await;
+            if !web_out.trim().is_empty() && !web_out.starts_with("web_search error") {
+                atlas_retrieved = true;
+                web_block = format!("[Owl Web Scout — Live Search Results]\n{web_out}\n\n");
+            } else if !force_web {
                 if verbose {
-                    eprintln!("\x1b[1;33m[Atlas Fact Guard]\x1b[0m No matching entry in local atlas-core.");
+                    eprintln!("\x1b[1;33m[Atlas Fact Guard]\x1b[0m No matching entry in atlas-core or Web Scout.");
                 }
                 println!("Not supported by local Atlas Knowledge Folio.");
                 return Ok(());
             }
-            if verbose {
-                eprintln!(
-                    "\x1b[1;32m[Owl Atlas]\x1b[0m Retrieved {} passage(s) from atlas-core",
-                    passages.len()
-                );
-            }
-            atlas_retrieved = true;
-            atlas_passages = passages;
         }
     }
 
@@ -820,6 +836,9 @@ pub async fn run_owl_cli(is_xs: bool, args: Vec<String>) -> Result<()> {
         for (idx, p) in atlas_passages.iter().enumerate() {
             user_msg.push_str(&format!("[{}] {}\n\n", idx + 1, p));
         }
+    }
+    if !web_block.is_empty() {
+        user_msg.push_str(&web_block);
     }
     if !context_block.is_empty() {
         user_msg.push_str("Context:\n");
