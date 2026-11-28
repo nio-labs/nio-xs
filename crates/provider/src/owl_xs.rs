@@ -61,33 +61,105 @@ pub fn parse_folio_flag(flag: &str) -> Option<OwlFolio> {
     }
 }
 
-pub fn parse_route_token(raw: &str) -> OwlFolio {
-    let token = raw
-        .split_whitespace()
+pub fn parse_route_and_chapters(raw: &str) -> (OwlFolio, usize) {
+    let mut parts = raw.split_whitespace();
+    let mode_tok = parts
         .next()
         .unwrap_or("")
         .trim_matches(|c: char| !c.is_ascii_alphanumeric())
         .to_ascii_lowercase();
-    match token.as_str() {
+    let folio = match mode_tok.as_str() {
         "kids" => OwlFolio::Kids,
         "finance" => OwlFolio::Finance,
         "novel" => OwlFolio::Novel,
         _ => OwlFolio::Encyclopedia,
-    }
+    };
+    let chapters = parts
+        .next()
+        .and_then(|s| s.trim_matches(|c: char| !c.is_ascii_digit()).parse::<usize>().ok())
+        .unwrap_or(1)
+        .clamp(1, 20);
+    let effective_chapters = if matches!(folio, OwlFolio::Kids | OwlFolio::Novel) {
+        chapters
+    } else {
+        1
+    };
+    (folio, effective_chapters)
 }
 
-async fn route_folio_dynamically(engine: &mut AstEngine, prompt: &str) -> OwlFolio {
+async fn route_folio_and_chapters(engine: &mut AstEngine, prompt: &str) -> (OwlFolio, usize) {
     let route_prompt = format!(
-        "<|im_start|>system\nClassify the user request into exactly one word: kids, encyclopedia, finance, or novel.<|im_end|>\n<|im_start|>user\n{prompt}<|im_end|>\n<|im_start|>assistant\n"
+        "<|im_start|>system\nClassify the user request as '<mode> <chapters>' where mode is kids, encyclopedia, finance, or novel, and chapters is 1 for normal requests or 2-20 if the user asks for a multi-chapter or multi-page story.<|im_end|>\n<|im_start|>user\n{prompt}<|im_end|>\n<|im_start|>assistant\n"
     );
-    let Ok(mut rx) = engine.generate_stream(route_prompt, 4, 0.0, 1.0).await else {
-        return OwlFolio::Encyclopedia;
+    let Ok(mut rx) = engine.generate_stream(route_prompt, 6, 0.0, 1.0).await else {
+        return (OwlFolio::Encyclopedia, 1);
     };
     let mut raw = String::new();
     while let Some(chunk) = rx.recv().await {
         raw.push_str(&chunk);
     }
-    parse_route_token(&raw)
+    parse_route_and_chapters(&raw)
+}
+
+async fn run_multi_chapter(
+    engine: &mut AstEngine,
+    folio: OwlFolio,
+    prompt: &str,
+    context_block: &str,
+    chapters: usize,
+    max_tokens_per_chapter: usize,
+) -> Result<()> {
+    let bible_prompt = format!(
+        "<|im_start|>system\n{}<|im_end|>\n<|im_start|>user\n{}Create a concise Story Bible (characters, setting) and a numbered {chapters}-chapter outline for:\n{prompt}<|im_end|>\n<|im_start|>assistant\n",
+        folio.system_prompt(),
+        if context_block.is_empty() {
+            String::new()
+        } else {
+            format!("Context:\n{context_block}\n\n")
+        }
+    );
+    let mut bible_rx = engine
+        .generate_stream(bible_prompt, 384, 0.40, 0.90)
+        .await?;
+    let mut story_bible = String::new();
+    while let Some(chunk) = bible_rx.recv().await {
+        story_bible.push_str(&chunk);
+    }
+
+    let mut prev_ending = String::new();
+    for ch in 1..=chapters {
+        println!("\n## Chapter {ch}\n");
+        let _ = std::io::Write::flush(&mut std::io::stdout());
+        let ch_prompt = if ch == 1 {
+            format!(
+                "<|im_start|>system\n{}<|im_end|>\n<|im_start|>user\n[Story Bible & Outline]\n{story_bible}\n\nWrite Chapter 1 of {chapters} (opening scene only).<|im_end|>\n<|im_start|>assistant\n",
+                folio.system_prompt()
+            )
+        } else {
+            format!(
+                "<|im_start|>system\n{}<|im_end|>\n<|im_start|>user\n[Story Bible & Outline]\n{story_bible}\n\n[Last Scene]\n{prev_ending}\n\nContinue immediately after [Last Scene] with Chapter {ch} of {chapters}. Advance the plot to new events and do NOT repeat earlier text.<|im_end|>\n<|im_start|>assistant\n",
+                folio.system_prompt()
+            )
+        };
+        let mut ch_rx = engine
+            .generate_stream(ch_prompt, max_tokens_per_chapter, 0.72, 0.90)
+            .await?;
+        let mut chapter_text = String::new();
+        while let Some(chunk) = ch_rx.recv().await {
+            print!("{chunk}");
+            let _ = std::io::Write::flush(&mut std::io::stdout());
+            chapter_text.push_str(&chunk);
+        }
+        println!();
+        let tail_start = chapter_text
+            .char_indices()
+            .rev()
+            .nth(600)
+            .map(|(idx, _)| idx)
+            .unwrap_or(0);
+        prev_ending = chapter_text[tail_start..].to_string();
+    }
+    Ok(())
 }
 
 /// Deterministic Rust CSV/numeric evaluator for Finance Folio so 135M never relies on mental math.
@@ -233,6 +305,7 @@ pub async fn run_owl_xs_cli(args: Vec<String>) -> Result<()> {
 
 pub async fn run_owl_cli(is_xs: bool, args: Vec<String>) -> Result<()> {
     let mut explicit_folio: Option<OwlFolio> = None;
+    let mut explicit_chapters: Option<usize> = None;
     let mut context_parts: Vec<String> = Vec::new();
     let mut prompt_parts: Vec<String> = Vec::new();
     let mut max_tokens: usize = 512;
@@ -244,7 +317,7 @@ pub async fn run_owl_cli(is_xs: bool, args: Vec<String>) -> Result<()> {
         match args[i].as_str() {
             "-h" | "--help" => {
                 println!(
-                    "Usage: nioxs owl-xs [--kids|--encyclopedia|--finance|--novel] [--folio <name>] [--context <text>] [--file <path>] [-n <max_tokens>] [--verbose] <prompt>"
+                    "Usage: nioxs owl [--kids|--encyclopedia|--finance|--novel] [--chapters <N>] [--folio <name>] [--context <text>] [--file <path>] [-n <max_tokens>] [--verbose] <prompt>"
                 );
                 return Ok(());
             }
@@ -256,6 +329,12 @@ pub async fn run_owl_cli(is_xs: bool, args: Vec<String>) -> Result<()> {
             "--cpu" => device_pref = DevicePreference::Cpu,
             "--gpu" => device_pref = DevicePreference::Gpu,
             "--auto" => device_pref = DevicePreference::Auto,
+            "--chapters" if i + 1 < args.len() => {
+                i += 1;
+                if let Ok(n) = args[i].parse::<usize>() {
+                    explicit_chapters = Some(n.clamp(1, 20));
+                }
+            }
             "--folio" if i + 1 < args.len() => {
                 i += 1;
                 explicit_folio = parse_folio_flag(&args[i]);
@@ -297,17 +376,33 @@ pub async fn run_owl_cli(is_xs: bool, args: Vec<String>) -> Result<()> {
     let mut engine = AstEngine::from_paths(model_path.clone(), tok_path);
     engine.set_device_preference(device_pref);
 
-    let folio = match explicit_folio {
-        Some(f) => f,
-        None if csv_guard.is_some() => OwlFolio::Finance,
-        None => route_folio_dynamically(&mut engine, &prompt).await,
+    let (folio, chapters) = match (explicit_folio, explicit_chapters) {
+        (Some(f), Some(c)) => (f, c),
+        (Some(f), None) => {
+            if matches!(f, OwlFolio::Kids | OwlFolio::Novel) {
+                let (_, dyn_ch) = route_folio_and_chapters(&mut engine, &prompt).await;
+                (f, dyn_ch)
+            } else {
+                (f, 1)
+            }
+        }
+        (None, Some(c)) if csv_guard.is_some() => (OwlFolio::Finance, c),
+        (None, None) if csv_guard.is_some() => (OwlFolio::Finance, 1),
+        (None, c_opt) => {
+            let (mut f, dyn_ch) = route_folio_and_chapters(&mut engine, &prompt).await;
+            let ch = c_opt.unwrap_or(dyn_ch);
+            if ch > 1 && !matches!(f, OwlFolio::Kids | OwlFolio::Novel) {
+                f = OwlFolio::Novel;
+            }
+            (f, ch)
+        }
     };
     let lora_path = resolve_folio_lora(&models_dir, folio, is_xs);
 
     if verbose {
         let tier_label = if is_xs { "Owl XS" } else { "Owl 0.5B IQ3" };
         eprintln!(
-            "\x1b[1;36m[{tier_label}]\x1b[0m Mode: {} | Base: {} | LoRA: {}",
+            "\x1b[1;36m[{tier_label}]\x1b[0m Mode: {} ({chapters} ch) | Base: {} | LoRA: {}",
             folio.label(),
             model_path.file_name().and_then(|n| n.to_str()).unwrap_or("owl"),
             lora_path
@@ -319,6 +414,18 @@ pub async fn run_owl_cli(is_xs: bool, args: Vec<String>) -> Result<()> {
 
     if let Some(ref lp) = lora_path {
         let _ = engine.attach_lora_head(&lp.to_string_lossy()).await;
+    }
+
+    if chapters > 1 {
+        return run_multi_chapter(
+            &mut engine,
+            folio,
+            &prompt,
+            &context_block,
+            chapters,
+            max_tokens,
+        )
+        .await;
     }
 
     let mut user_msg = String::new();
@@ -367,12 +474,19 @@ mod tests {
     }
 
     #[test]
-    fn test_folio_flag_and_route_token() {
+    fn test_folio_flag_and_route_chapters() {
         assert_eq!(parse_folio_flag("kids"), Some(OwlFolio::Kids));
         assert_eq!(parse_folio_flag("analyst"), Some(OwlFolio::Finance));
-        assert_eq!(parse_route_token("kids."), OwlFolio::Kids);
-        assert_eq!(parse_route_token("finance"), OwlFolio::Finance);
-        assert_eq!(parse_route_token("novel\n"), OwlFolio::Novel);
-        assert_eq!(parse_route_token("encyclopedia"), OwlFolio::Encyclopedia);
+        assert_eq!(parse_route_and_chapters("kids 1"), (OwlFolio::Kids, 1));
+        assert_eq!(parse_route_and_chapters("novel 10"), (OwlFolio::Novel, 10));
+        assert_eq!(parse_route_and_chapters("kids 25"), (OwlFolio::Kids, 20));
+        assert_eq!(
+            parse_route_and_chapters("finance 5"),
+            (OwlFolio::Finance, 1)
+        );
+        assert_eq!(
+            parse_route_and_chapters("encyclopedia"),
+            (OwlFolio::Encyclopedia, 1)
+        );
     }
 }
