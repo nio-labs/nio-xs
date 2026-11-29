@@ -1,0 +1,451 @@
+const std = @import("std");
+const gguf = @import("gguf.zig");
+const quant = @import("quant.zig");
+const bpe = @import("bpe.zig");
+
+const LayerWeights = struct {
+    attn_norm: [*]const u8,
+    attn_norm_dtype: u32,
+    wq: [*]const u8,
+    wq_dtype: u32,
+    wk: [*]const u8,
+    wk_dtype: u32,
+    wv: [*]const u8,
+    wv_dtype: u32,
+    wo: [*]const u8,
+    wo_dtype: u32,
+    ffn_norm: [*]const u8,
+    ffn_norm_dtype: u32,
+    w_gate: [*]const u8,
+    w_gate_dtype: u32,
+    w_up: [*]const u8,
+    w_up_dtype: u32,
+    w_down: [*]const u8,
+    w_down_dtype: u32,
+};
+
+fn rmsNorm(out: []f32, x: []const f32, weight_ptr: [*]const u8, eps: f32) void {
+    const w: [*]const f32 = @ptrCast(@alignCast(weight_ptr));
+    const ss = quant.dotF32(x, x) / @as(f32, @floatFromInt(x.len));
+    const inv = 1.0 / @sqrt(ss + eps);
+    for (0..x.len) |i| {
+        out[i] = x[i] * inv * w[i];
+    }
+}
+
+fn applyRope(vec: []f32, n_heads: usize, head_dim: usize, pos: usize, freq_base: f32) void {
+    const half = head_dim / 2;
+    const pos_f: f32 = @floatFromInt(pos);
+    const hd_f: f32 = @floatFromInt(head_dim);
+    for (0..half) |i| {
+        const exp_val = -(@as(f32, @floatFromInt(2 * i)) / hd_f);
+        const freq = std.math.pow(f32, freq_base, exp_val);
+        const angle = pos_f * freq;
+        const c = @cos(angle);
+        const s = @sin(angle);
+        for (0..n_heads) |h| {
+            const base = h * head_dim;
+            const x0 = vec[base + 2 * i];
+            const x1 = vec[base + 2 * i + 1];
+            vec[base + 2 * i] = x0 * c - x1 * s;
+            vec[base + 2 * i + 1] = x0 * s + x1 * c;
+        }
+    }
+}
+
+fn softmax(x: []f32) void {
+    var max_v: f32 = x[0];
+    for (x[1..]) |v| {
+        if (v > max_v) max_v = v;
+    }
+    var sum: f32 = 0.0;
+    for (x) |*v| {
+        v.* = @exp(v.* - max_v);
+        sum += v.*;
+    }
+    const inv = 1.0 / sum;
+    for (x) |*v| {
+        v.* *= inv;
+    }
+}
+
+fn sampleToken(logits: []f32, temp: f32, rng: std.Random) u32 {
+    if (temp <= 0.05) {
+        var best_i: usize = 0;
+        var best_v: f32 = logits[0];
+        for (logits[1..], 1..) |v, i| {
+            if (v > best_v) {
+                best_v = v;
+                best_i = i;
+            }
+        }
+        return @intCast(best_i);
+    }
+
+    // Top-k=40 + temp sampling
+    var top_idx = [_]usize{0} ** 40;
+    var top_val = [_]f32{-std.math.inf(f32)} ** 40;
+    for (logits, 0..) |v, i| {
+        if (v > top_val[39]) {
+            var pos: usize = 39;
+            while (pos > 0 and top_val[pos - 1] < v) : (pos -= 1) {
+                top_val[pos] = top_val[pos - 1];
+                top_idx[pos] = top_idx[pos - 1];
+            }
+            top_val[pos] = v;
+            top_idx[pos] = i;
+        }
+    }
+
+    const max_v = top_val[0];
+    var probs = [_]f32{0.0} ** 40;
+    var sum: f32 = 0.0;
+    for (0..40) |k| {
+        const p = @exp((top_val[k] - max_v) / temp);
+        probs[k] = p;
+        sum += p;
+    }
+    var r = rng.float(f32) * sum;
+    for (0..40) |k| {
+        r -= probs[k];
+        if (r <= 0.0) return @intCast(top_idx[k]);
+    }
+    return @intCast(top_idx[0]);
+}
+
+fn printUsage() void {
+    std.debug.print(
+        \\Usage: nioxxs <orca-xxs|orca-xs|owl|owl-xs|mink|mink-xs> [options] <prompt>
+        \\       nioxxs -m <model.gguf> [options] <prompt>
+        \\Models:
+        \\  orca-xxs            Orca XXS 70.8M Q8_0
+        \\  orca-xs             Orca XS 135M (use --pod <name>, default coding-expertise)
+        \\  owl | owl-xs        Owl XS 135M Q4_K_M
+        \\  mink | mink-xs      Mink XS 135M (builder; use --scout for scout)
+        \\Options:
+        \\  -m, --model <path>  Explicit path to GGUF model
+        \\  -n, --max-tokens N  Max tokens to generate (default: 256)
+        \\  --temp <f>          Sampling temperature (default: 0.35)
+        \\
+    , .{});
+}
+
+pub fn main() !void {
+    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    defer _ = gpa.deinit();
+    const allocator = gpa.allocator();
+
+    const args = try std.process.argsAlloc(allocator);
+    defer std.process.argsFree(allocator, args);
+
+    if (args.len < 2) {
+        printUsage();
+        return;
+    }
+
+    var explicit_model: ?[]const u8 = null;
+    var subcmd: ?[]const u8 = null;
+    var pod_name: []const u8 = "coding-expertise";
+    var use_scout = false;
+    var max_tokens: usize = 256;
+    var temp: f32 = 0.35;
+    var prompt_parts = std.ArrayList([]const u8).init(allocator);
+    defer prompt_parts.deinit();
+
+    var ai: usize = 1;
+    if (ai < args.len) {
+        const first = args[ai];
+        if (std.mem.eql(u8, first, "orca-xxs") or
+            std.mem.eql(u8, first, "orca-xs") or
+            std.mem.eql(u8, first, "owl") or
+            std.mem.eql(u8, first, "owl-xs") or
+            std.mem.eql(u8, first, "mink") or
+            std.mem.eql(u8, first, "mink-xs"))
+        {
+            subcmd = first;
+            ai += 1;
+        }
+    }
+
+    while (ai < args.len) : (ai += 1) {
+        const a = args[ai];
+        if (std.mem.eql(u8, a, "-h") or std.mem.eql(u8, a, "--help")) {
+            printUsage();
+            return;
+        } else if ((std.mem.eql(u8, a, "-m") or std.mem.eql(u8, a, "--model")) and ai + 1 < args.len) {
+            ai += 1;
+            explicit_model = args[ai];
+        } else if (std.mem.eql(u8, a, "--pod") and ai + 1 < args.len) {
+            ai += 1;
+            pod_name = args[ai];
+        } else if (std.mem.eql(u8, a, "--scout")) {
+            use_scout = true;
+        } else if ((std.mem.eql(u8, a, "-n") or std.mem.eql(u8, a, "--max-tokens")) and ai + 1 < args.len) {
+            ai += 1;
+            max_tokens = try std.fmt.parseInt(usize, args[ai], 10);
+        } else if (std.mem.eql(u8, a, "--temp") and ai + 1 < args.len) {
+            ai += 1;
+            temp = try std.fmt.parseFloat(f32, args[ai]);
+        } else {
+            try prompt_parts.append(a);
+        }
+    }
+
+    if (subcmd == null and explicit_model == null) {
+        printUsage();
+        return;
+    }
+
+    const user_prompt = try std.mem.join(allocator, " ", prompt_parts.items);
+    defer allocator.free(user_prompt);
+    if (user_prompt.len == 0) {
+        printUsage();
+        return;
+    }
+
+    const home = std.posix.getenv("HOME") orelse "/home/mn";
+    var owned_model_path: ?[]u8 = null;
+    defer if (owned_model_path) |p| allocator.free(p);
+
+    const model_path: []const u8 = if (explicit_model) |m|
+        m
+    else blk: {
+        const sc = subcmd.?;
+        const fname = if (std.mem.eql(u8, sc, "owl") or std.mem.eql(u8, sc, "owl-xs"))
+            "owl-xs-135m-q4_k_m.gguf"
+        else if (std.mem.eql(u8, sc, "mink") or std.mem.eql(u8, sc, "mink-xs"))
+            (if (use_scout) "mink-xs-scout-135m-q4_k_m.gguf" else "mink-xs-builder-135m-q4_k_m.gguf")
+        else if (std.mem.eql(u8, sc, "orca-xs"))
+            try std.fmt.allocPrint(allocator, "{s}/.nioxs/models/orca-xs-{s}-135m-q4_k_m.gguf", .{ home, pod_name })
+        else
+            "orca-xxs-70m-q8_0.gguf";
+
+        if (std.mem.eql(u8, sc, "orca-xs")) {
+            owned_model_path = @constCast(fname);
+            break :blk fname;
+        }
+        const full = try std.fmt.allocPrint(allocator, "{s}/.nioxs/models/{s}", .{ home, fname });
+        owned_model_path = full;
+        break :blk full;
+    };
+
+    var gf = try gguf.GgufFile.open(allocator, model_path);
+    defer gf.deinit();
+    const cfg = gf.cfg;
+
+    var tok = try bpe.BpeTokenizer.init(allocator, gf.tokens, gf.token_types, gf.merges);
+    defer tok.deinit();
+
+    const formatted = try std.fmt.allocPrint(
+        allocator,
+        "<|im_start|>system\nYou are Orca XXS (70.8M), a concise, helpful assistant developed by Nio Labs.<|im_end|>\n<|im_start|>user\n{s}<|im_end|>\n<|im_start|>assistant\n",
+        .{user_prompt},
+    );
+    defer allocator.free(formatted);
+
+    var prompt_ids = std.ArrayList(u32).init(allocator);
+    defer prompt_ids.deinit();
+    try tok.encode(formatted, &prompt_ids);
+
+    const max_ctx: usize = @min(cfg.context_length, 1024);
+    const kv_dim = cfg.n_kv_heads * cfg.head_dim;
+
+    var layers = try allocator.alloc(LayerWeights, cfg.n_layers);
+    defer allocator.free(layers);
+
+    var name_buf: [64]u8 = undefined;
+    for (0..cfg.n_layers) |l| {
+        const an = try gf.tensorBytes(try std.fmt.bufPrint(&name_buf, "blk.{d}.attn_norm.weight", .{l}));
+        const wq = try gf.tensorBytes(try std.fmt.bufPrint(&name_buf, "blk.{d}.attn_q.weight", .{l}));
+        const wk = try gf.tensorBytes(try std.fmt.bufPrint(&name_buf, "blk.{d}.attn_k.weight", .{l}));
+        const wv = try gf.tensorBytes(try std.fmt.bufPrint(&name_buf, "blk.{d}.attn_v.weight", .{l}));
+        const wo = try gf.tensorBytes(try std.fmt.bufPrint(&name_buf, "blk.{d}.attn_output.weight", .{l}));
+        const fn_ = try gf.tensorBytes(try std.fmt.bufPrint(&name_buf, "blk.{d}.ffn_norm.weight", .{l}));
+        const wg = try gf.tensorBytes(try std.fmt.bufPrint(&name_buf, "blk.{d}.ffn_gate.weight", .{l}));
+        const wu = try gf.tensorBytes(try std.fmt.bufPrint(&name_buf, "blk.{d}.ffn_up.weight", .{l}));
+        const wd = try gf.tensorBytes(try std.fmt.bufPrint(&name_buf, "blk.{d}.ffn_down.weight", .{l}));
+        layers[l] = .{
+            .attn_norm = an.ptr,
+            .attn_norm_dtype = an.info.dtype,
+            .wq = wq.ptr,
+            .wq_dtype = wq.info.dtype,
+            .wk = wk.ptr,
+            .wk_dtype = wk.info.dtype,
+            .wv = wv.ptr,
+            .wv_dtype = wv.info.dtype,
+            .wo = wo.ptr,
+            .wo_dtype = wo.info.dtype,
+            .ffn_norm = fn_.ptr,
+            .ffn_norm_dtype = fn_.info.dtype,
+            .w_gate = wg.ptr,
+            .w_gate_dtype = wg.info.dtype,
+            .w_up = wu.ptr,
+            .w_up_dtype = wu.info.dtype,
+            .w_down = wd.ptr,
+            .w_down_dtype = wd.info.dtype,
+        };
+    }
+
+    const embd = try gf.tensorBytes("token_embd.weight");
+    const embd_row_bytes = try quant.rowByteSize(embd.info.dtype, cfg.dim);
+    const out_norm = try gf.tensorBytes("output_norm.weight");
+
+    // Compact f16 KV cache (~9 MB for 1024 ctx)
+    const k_cache = try allocator.alloc(f16, cfg.n_layers * max_ctx * kv_dim);
+    defer allocator.free(k_cache);
+    const v_cache = try allocator.alloc(f16, cfg.n_layers * max_ctx * kv_dim);
+    defer allocator.free(v_cache);
+
+    const x = try allocator.alloc(f32, cfg.dim);
+    defer allocator.free(x);
+    const xb = try allocator.alloc(f32, cfg.dim);
+    defer allocator.free(xb);
+    const xb2 = try allocator.alloc(f32, cfg.dim);
+    defer allocator.free(xb2);
+    const q = try allocator.alloc(f32, cfg.n_heads * cfg.head_dim);
+    defer allocator.free(q);
+    const k = try allocator.alloc(f32, kv_dim);
+    defer allocator.free(k);
+    const v = try allocator.alloc(f32, kv_dim);
+    defer allocator.free(v);
+    const att = try allocator.alloc(f32, max_ctx);
+    defer allocator.free(att);
+    const hb = try allocator.alloc(f32, cfg.hidden_dim);
+    defer allocator.free(hb);
+    const hb2 = try allocator.alloc(f32, cfg.hidden_dim);
+    defer allocator.free(hb2);
+    const logits = try allocator.alloc(f32, cfg.vocab_size);
+    defer allocator.free(logits);
+
+    var prng = std.Random.DefaultPrng.init(42);
+    const rng = prng.random();
+    var pool = try quant.MatmulPool.init(allocator);
+    defer pool.deinit();
+    const stdout = std.io.getStdOut().writer();
+    const heads_per_kv = cfg.n_heads / cfg.n_kv_heads;
+    const scale = 1.0 / @sqrt(@as(f32, @floatFromInt(cfg.head_dim)));
+
+    var history = std.ArrayList(u32).init(allocator);
+    defer history.deinit();
+
+    var fence_count: usize = 0;
+    var backtick_run: usize = 0;
+    var last_char: u8 = '\n';
+
+    var token: u32 = prompt_ids.items[0];
+    var pos: usize = 0;
+    const total_steps = @min(max_ctx, prompt_ids.items.len + max_tokens);
+
+    while (pos < total_steps) : (pos += 1) {
+        const tok_off = @as(usize, token) * embd_row_bytes;
+        try quant.dequantizeRow(embd.info.dtype, embd.ptr + tok_off, x);
+
+        for (0..cfg.n_layers) |l| {
+            const lw = layers[l];
+            rmsNorm(xb, x, lw.attn_norm, cfg.rms_eps);
+
+            try pool.matmul(lw.wq_dtype, lw.wq, cfg.n_heads * cfg.head_dim, cfg.dim, xb, q);
+            try pool.matmul(lw.wk_dtype, lw.wk, kv_dim, cfg.dim, xb, k);
+            try pool.matmul(lw.wv_dtype, lw.wv, kv_dim, cfg.dim, xb, v);
+
+            applyRope(q, cfg.n_heads, cfg.head_dim, pos, cfg.rope_freq_base);
+            applyRope(k, cfg.n_kv_heads, cfg.head_dim, pos, cfg.rope_freq_base);
+
+            const kv_off = (l * max_ctx + pos) * kv_dim;
+            for (0..kv_dim) |j| {
+                k_cache[kv_off + j] = @floatCast(k[j]);
+                v_cache[kv_off + j] = @floatCast(v[j]);
+            }
+
+            // Attention
+            @memset(xb, 0.0);
+            for (0..cfg.n_heads) |h| {
+                const kvh = h / heads_per_kv;
+                const qh = q[h * cfg.head_dim ..][0..cfg.head_dim];
+                for (0..pos + 1) |t| {
+                    const kt_off = (l * max_ctx + t) * kv_dim + kvh * cfg.head_dim;
+                    var dot: f32 = 0.0;
+                    for (0..cfg.head_dim) |d| {
+                        dot += qh[d] * @as(f32, @floatCast(k_cache[kt_off + d]));
+                    }
+                    att[t] = dot * scale;
+                }
+                softmax(att[0 .. pos + 1]);
+
+                const out_h = xb[h * cfg.head_dim ..][0..cfg.head_dim];
+                for (0..pos + 1) |t| {
+                    const a = att[t];
+                    const vt_off = (l * max_ctx + t) * kv_dim + kvh * cfg.head_dim;
+                    for (0..cfg.head_dim) |d| {
+                        out_h[d] += a * @as(f32, @floatCast(v_cache[vt_off + d]));
+                    }
+                }
+            }
+
+            try pool.matmul(lw.wo_dtype, lw.wo, cfg.dim, cfg.n_heads * cfg.head_dim, xb, xb2);
+            for (0..cfg.dim) |j| x[j] += xb2[j];
+
+            // FFN (SwiGLU)
+            rmsNorm(xb, x, lw.ffn_norm, cfg.rms_eps);
+            try pool.matmul(lw.w_gate_dtype, lw.w_gate, cfg.hidden_dim, cfg.dim, xb, hb);
+            try pool.matmul(lw.w_up_dtype, lw.w_up, cfg.hidden_dim, cfg.dim, xb, hb2);
+            for (0..cfg.hidden_dim) |j| {
+                const val = hb[j];
+                const sig = 1.0 / (1.0 + @exp(-val));
+                hb[j] = (val * sig) * hb2[j];
+            }
+            try pool.matmul(lw.w_down_dtype, lw.w_down, cfg.dim, cfg.hidden_dim, hb, xb);
+            for (0..cfg.dim) |j| x[j] += xb[j];
+        }
+
+        if (pos + 1 < prompt_ids.items.len) {
+            token = prompt_ids.items[pos + 1];
+            continue;
+        }
+
+        rmsNorm(xb, x, out_norm.ptr, cfg.rms_eps);
+        try pool.matmul(embd.info.dtype, embd.ptr, cfg.vocab_size, cfg.dim, xb, logits);
+
+        // Apply repetition penalty (1.15) over recent generated/prompt tokens
+        const h_start = if (history.items.len > 64) history.items.len - 64 else 0;
+        for (history.items[h_start..]) |prev_tok| {
+            if (prev_tok < logits.len) {
+                if (logits[prev_tok] > 0.0) {
+                    logits[prev_tok] /= 1.15;
+                } else {
+                    logits[prev_tok] *= 1.15;
+                }
+            }
+        }
+
+        const next_tok = sampleToken(logits, temp, rng);
+        if (next_tok == cfg.eos_id) break;
+        if (next_tok < tok.tokens.len) {
+            const s = tok.tokens[next_tok];
+            if (std.mem.eql(u8, s, "<|im_end|>") or std.mem.eql(u8, s, "<|endoftext|>")) break;
+        }
+        try history.append(next_tok);
+        var tok_buf = std.ArrayList(u8).init(allocator);
+        defer tok_buf.deinit();
+        try tok.decodeToWriter(next_tok, tok_buf.writer());
+        for (tok_buf.items) |ch| {
+            if (ch == '`') {
+                backtick_run += 1;
+                if (backtick_run == 3) {
+                    fence_count += 1;
+                }
+            } else {
+                backtick_run = 0;
+            }
+            last_char = ch;
+        }
+        try stdout.writeAll(tok_buf.items);
+        token = next_tok;
+    }
+    if (fence_count % 2 == 1) {
+        if (last_char != '\n') try stdout.writeByte('\n');
+        try stdout.writeAll("```\n");
+    } else {
+        try stdout.writeByte('\n');
+    }
+}

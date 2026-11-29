@@ -925,6 +925,7 @@ impl AstEngine {
             "hydra-kernel" | "nio-hydra-kernel" => "hydra-kernel",
             "hydra-max" => "hydra-max",
             "hydra-ultra" => "hydra-ultra",
+            "orca-xxs" | "orca_xxs" => "orca-xxs",
             other => other,
         };
 
@@ -1005,6 +1006,10 @@ impl AstEngine {
                 "nio-cuda-ast.Q4_0.gguf",
                 "nio-cuda.Q4_K_M.gguf",
                 "nio-cuda.Q4_0.gguf",
+            ],
+            "orca-xxs" | "orca_xxs" => &[
+                "orca-xxs-70m-q8_0.gguf",
+                "orca-xxs-70m-q4_k_m.gguf",
             ],
             _ => &[
                 "nio-ray-ast.Q4_0.gguf",
@@ -1198,6 +1203,7 @@ impl AstEngine {
             Some("nio-ray-dev.Q4_K_M.gguf") => "nio-ray-dev-tokenizer.json",
             Some(s) if s.contains("viper") => "nio-viper-tokenizer.json",
             Some(s) if s.contains("cuda") => "nio-cuda-tokenizer.json",
+            Some(s) if s.contains("orca-xxs") => "orca-xxs-tokenizer.json",
             Some(s) if s.contains("manta") => "manta-tokenizer.json",
             _ => "tokenizer.json",
         };
@@ -1298,10 +1304,13 @@ impl AstEngine {
         let is_fox = self.is_fox;
         let is_rabbit = self.is_rabbit;
         let is_hydra = self.is_hydra;
-        let policy = decoding::DecodingPolicy::for_model(
+        let mut policy = decoding::DecodingPolicy::for_model(
             is_skate, is_manta, is_beluga, is_blue, is_cheetah, is_tiger, is_fox, is_rabbit,
             is_hydra,
         );
+        if model_path.to_string_lossy().contains("orca-xxs") {
+            policy.repeat_penalty = 1.15;
+        }
 
         // The native fallback must use CPU residency settings. Hardware probing
         // cannot enable GPU execution when the external runner is unavailable.
@@ -1648,7 +1657,7 @@ impl AstEngine {
         self.ensure_loaded().await?;
         // Native vocabulary selection is greedy. Use that same policy for the
         // external runner instead of silently switching to stochastic decoding.
-        let policy = decoding::DecodingPolicy::for_model(
+        let mut policy = decoding::DecodingPolicy::for_model(
             self.is_skate,
             self.is_manta,
             self.is_beluga,
@@ -1659,6 +1668,9 @@ impl AstEngine {
             self.is_rabbit,
             self.is_hydra,
         );
+        if self.model_path.to_string_lossy().contains("orca-xxs") {
+            policy.repeat_penalty = 1.15;
+        }
         let prompt = self.format_prompt_for_engine(&prompt)?;
         let (prompt_tokens, context_limit, total_layers, active_lora_id) = {
             let guard = self.bundle.lock().await;

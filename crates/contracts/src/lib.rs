@@ -13,6 +13,7 @@ pub const MODEL_TIGER: &str = "tiger";
 pub const MODEL_CHEETAH: &str = "cheetah";
 pub const MODEL_FOX: &str = "fox";
 pub const MODEL_RABBIT: &str = "rabbit";
+pub const MODEL_ORCA_XXS: &str = "orca-xxs";
 pub const MODEL_ORCA_NANO: &str = "orca-nano";
 pub const MODEL_ORCA_MINI: &str = "orca-mini";
 pub const MODEL_NANO: &str = "nio-nano";
@@ -37,6 +38,7 @@ pub const MODELS: &[&str] = &[
     MODEL_CHEETAH,
     MODEL_FOX,
     MODEL_RABBIT,
+    MODEL_ORCA_XXS,
     MODEL_ORCA_NANO,
     MODEL_ORCA_MINI,
     MODEL_SKATE,

@@ -1,0 +1,16 @@
+[package]
+name = "nioxxs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "nioxxs"
+path = "src/main.rs"
+
+[dependencies]
+nioxs-engine = { path = "../engine" }
+tokio = { workspace = true }
+anyhow = "1.0"

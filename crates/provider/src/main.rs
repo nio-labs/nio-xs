@@ -859,7 +859,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     if matches!(arg.as_deref(), Some("--help" | "-h")) {
         println!(
-            "Usage: nioxs [serve|pull <model>|orca <prompt>|orca-xs <prompt>|orca-s <prompt>|orca-nano <prompt>|orca-mini <prompt>|orca-omni <prompt>|mink <prompt>|mink-s <prompt>|mink-xs <prompt>|owl <prompt>|owl-xs <prompt>|viper <prompt>|skate <prompt>|manta <prompt>|beluga <prompt>|blue <prompt>|tiger <prompt>|cheetah <prompt>|fox <prompt>|rabbit <prompt>|mcp|init|undo|history]\n\
+            "Usage: nioxs [serve|pull <model>|orca <prompt>|orca-xxs <prompt>|orca-xs <prompt>|orca-s <prompt>|orca-nano <prompt>|orca-mini <prompt>|orca-omni <prompt>|mink <prompt>|mink-s <prompt>|mink-xs <prompt>|owl <prompt>|owl-xs <prompt>|viper <prompt>|skate <prompt>|manta <prompt>|beluga <prompt>|blue <prompt>|tiger <prompt>|cheetah <prompt>|fox <prompt>|rabbit <prompt>|mcp|init|undo|history]\n\
 Commands:\n\
   serve          Start HTTP OpenAI-compatible AI gateway (default)\n\
   pull [model]   Download and verify local MicroLM weights (orca-nano, orca-mini, orca-omni, viper, skate, manta, beluga, blue, tiger, cheetah, fox, rabbit, all)\n\
@@ -869,6 +869,7 @@ Commands:\n\
   orca-omni <prompt> Run Orca Omni Hybrid Fleet (0.5B fast Lead + 1.5B+ heavy Pods)\n\
   orca-pack <prompt> Run Orca Pack Mixture-of-Agents (1.5B Lead + 12×0.5B concurrent Pods)\n\
   orca-xs <prompt>   Run Orca XS 23×135M Micro-Pod Fleet (1 active pod, Web Scout + Guard)\n\
+  orca-xxs <prompt>  Run Orca XXS 70.8M Pruned & Distilled Q4_K_M MicroLM\n\
   orca-s <prompt>    Run Orca S (135M Lead + 0.5B Nano Pods)\n\
   mink <prompt>      Run Mink Self-Healing Herd (0.5B Scout + 1.5B Builder + 4-tool loop + /teach memory)\n\
   mink-s <prompt>    Run Mink S (0.5B IQ3_XXS Reflex + 0.5B Wave 1 LoRAs, ~624 MB RAM)\n\
@@ -1654,6 +1655,66 @@ Environment: NIOXS_LISTEN (127.0.0.1:7460), NIOXS_DEVICE (auto|cpu|gpu), NIOXS_D
     if arg.as_deref() == Some("orca-pack") {
         let raw_args: Vec<String> = std::env::args().skip(2).collect();
         return Ok(run_orca_pack_cli(raw_args).await?);
+    }
+    if matches!(arg.as_deref(), Some("orca-xxs")) {
+        let raw_args: Vec<String> = std::env::args().skip(2).collect();
+        if raw_args.is_empty() {
+            eprintln!(
+                "Usage: nioxs orca-xxs [--device <auto|cpu|gpu>] [--gpu] [--cpu] [--auto] [--flow <burst|token|paragraph>] [-n <max_tokens>] <prompt>"
+            );
+            return Ok(());
+        }
+
+        let mut custom_max_tokens = None;
+        let mut device_pref = nioxs_engine::DevicePreference::Auto;
+        let mut flow_mode = FlowMode::Token;
+        let mut prompt_parts = Vec::new();
+        let mut iter = raw_args.clone().into_iter();
+        while let Some(a) = iter.next() {
+            if a == "-n" || a == "--max-tokens" {
+                if let Some(val) = iter.next() {
+                    custom_max_tokens = val.parse::<usize>().ok();
+                }
+            } else if a == "-d" || a == "--device" {
+                if let Some(val) = iter.next() {
+                    device_pref = nioxs_engine::DevicePreference::parse(&val);
+                }
+            } else if a == "--gpu" {
+                device_pref = nioxs_engine::DevicePreference::Gpu;
+            } else if a == "--cpu" {
+                device_pref = nioxs_engine::DevicePreference::Cpu;
+            } else if a == "--auto" {
+                device_pref = nioxs_engine::DevicePreference::Auto;
+            } else if a == "-f" || a == "--flow" {
+                if let Some(val) = iter.next() {
+                    flow_mode = FlowMode::parse(&val);
+                }
+            } else {
+                prompt_parts.push(a);
+            }
+        }
+        let prompt = prompt_parts.join(" ");
+        if prompt.is_empty() {
+            eprintln!(
+                "Usage: nioxs orca-xxs [--device <auto|cpu|gpu>] [--gpu] [--cpu] [--auto] [--flow <burst|token|paragraph>] [-n <max_tokens>] <prompt>"
+            );
+            return Ok(());
+        }
+        let engine = nioxs_engine::AstEngine::for_model_with_device("orca-xxs", device_pref)?;
+        let max_tokens = custom_max_tokens.unwrap_or(256);
+        let formatted_prompt = format!(
+            "<|im_start|>system\nYou are Orca XXS (70.8M), a concise, helpful assistant developed by Nio Labs.<|im_end|>\n<|im_start|>user\n{prompt}<|im_end|>\n<|im_start|>assistant\n"
+        );
+        let mut rx = engine
+            .generate_stream(formatted_prompt, max_tokens, 0.35, 0.90)
+            .await?;
+        let mut flow = StreamFlow::new(flow_mode);
+        while let Some(chunk) = rx.recv().await {
+            flow.push(&chunk);
+        }
+        flow.finish();
+        println!();
+        return Ok(());
     }
     if matches!(arg.as_deref(), Some("orca-xs")) {
         let raw_args: Vec<String> = std::env::args().skip(2).collect();
