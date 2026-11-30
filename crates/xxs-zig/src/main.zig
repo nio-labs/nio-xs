@@ -118,117 +118,44 @@ fn printUsage() void {
         \\Usage: nioxxs <orca-xxs|orca-xs|owl|owl-xs|mink|mink-xs> [options] <prompt>
         \\       nioxxs -m <model.gguf> [options] <prompt>
         \\Models:
-        \\  orca-xxs            Orca XXS 70.8M Q8_0
+        \\  orca-xxs            Orca XXS 70.8M Q8_0 (Lead -> Pod handoff; --pod <name> for direct pod)
         \\  orca-xs             Orca XS 135M (use --pod <name>, default coding-expertise)
         \\  owl | owl-xs        Owl XS 135M Q4_K_M
         \\  mink | mink-xs      Mink XS 135M (builder; use --scout for scout)
         \\Options:
         \\  -m, --model <path>  Explicit path to GGUF model
+        \\  --pod <name>        Explicit pod name (orca-xxs / orca-xs)
         \\  -n, --max-tokens N  Max tokens to generate (default: 256)
-        \\  --temp <f>          Sampling temperature (default: 0.35)
+        \\  --temp <f>          Sampling temperature (default: 0.1 for orca-xxs, 0.35 otherwise)
         \\
     , .{});
 }
 
-pub fn main() !void {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+fn fileExists(path: []const u8) bool {
+    std.fs.cwd().access(path, .{}) catch return false;
+    return true;
+}
 
-    const args = try std.process.argsAlloc(allocator);
-    defer std.process.argsFree(allocator, args);
+fn extractRoutePod(text: []const u8) ?[]const u8 {
+    const start_tag = "<route>";
+    const end_tag = "</route>";
+    const s_idx = std.mem.indexOf(u8, text, start_tag) orelse return null;
+    const after = text[s_idx + start_tag.len ..];
+    const e_idx = std.mem.indexOf(u8, after, end_tag) orelse return null;
+    const pod = std.mem.trim(u8, after[0..e_idx], " \t\r\n");
+    if (pod.len == 0 or pod.len > 64) return null;
+    return pod;
+}
 
-    if (args.len < 2) {
-        printUsage();
-        return;
-    }
-
-    var explicit_model: ?[]const u8 = null;
-    var subcmd: ?[]const u8 = null;
-    var pod_name: []const u8 = "coding-expertise";
-    var use_scout = false;
-    var max_tokens: usize = 256;
-    var temp: f32 = 0.35;
-    var prompt_parts = std.ArrayList([]const u8).init(allocator);
-    defer prompt_parts.deinit();
-
-    var ai: usize = 1;
-    if (ai < args.len) {
-        const first = args[ai];
-        if (std.mem.eql(u8, first, "orca-xxs") or
-            std.mem.eql(u8, first, "orca-xs") or
-            std.mem.eql(u8, first, "owl") or
-            std.mem.eql(u8, first, "owl-xs") or
-            std.mem.eql(u8, first, "mink") or
-            std.mem.eql(u8, first, "mink-xs"))
-        {
-            subcmd = first;
-            ai += 1;
-        }
-    }
-
-    while (ai < args.len) : (ai += 1) {
-        const a = args[ai];
-        if (std.mem.eql(u8, a, "-h") or std.mem.eql(u8, a, "--help")) {
-            printUsage();
-            return;
-        } else if ((std.mem.eql(u8, a, "-m") or std.mem.eql(u8, a, "--model")) and ai + 1 < args.len) {
-            ai += 1;
-            explicit_model = args[ai];
-        } else if (std.mem.eql(u8, a, "--pod") and ai + 1 < args.len) {
-            ai += 1;
-            pod_name = args[ai];
-        } else if (std.mem.eql(u8, a, "--scout")) {
-            use_scout = true;
-        } else if ((std.mem.eql(u8, a, "-n") or std.mem.eql(u8, a, "--max-tokens")) and ai + 1 < args.len) {
-            ai += 1;
-            max_tokens = try std.fmt.parseInt(usize, args[ai], 10);
-        } else if (std.mem.eql(u8, a, "--temp") and ai + 1 < args.len) {
-            ai += 1;
-            temp = try std.fmt.parseFloat(f32, args[ai]);
-        } else {
-            try prompt_parts.append(a);
-        }
-    }
-
-    if (subcmd == null and explicit_model == null) {
-        printUsage();
-        return;
-    }
-
-    const user_prompt = try std.mem.join(allocator, " ", prompt_parts.items);
-    defer allocator.free(user_prompt);
-    if (user_prompt.len == 0) {
-        printUsage();
-        return;
-    }
-
-    const home = std.posix.getenv("HOME") orelse "/home/mn";
-    var owned_model_path: ?[]u8 = null;
-    defer if (owned_model_path) |p| allocator.free(p);
-
-    const model_path: []const u8 = if (explicit_model) |m|
-        m
-    else blk: {
-        const sc = subcmd.?;
-        const fname = if (std.mem.eql(u8, sc, "owl") or std.mem.eql(u8, sc, "owl-xs"))
-            "owl-xs-135m-q4_k_m.gguf"
-        else if (std.mem.eql(u8, sc, "mink") or std.mem.eql(u8, sc, "mink-xs"))
-            (if (use_scout) "mink-xs-scout-135m-q4_k_m.gguf" else "mink-xs-builder-135m-q4_k_m.gguf")
-        else if (std.mem.eql(u8, sc, "orca-xs"))
-            try std.fmt.allocPrint(allocator, "{s}/.nioxs/models/orca-xs-{s}-135m-q4_k_m.gguf", .{ home, pod_name })
-        else
-            "orca-xxs-70m-q8_0.gguf";
-
-        if (std.mem.eql(u8, sc, "orca-xs")) {
-            owned_model_path = @constCast(fname);
-            break :blk fname;
-        }
-        const full = try std.fmt.allocPrint(allocator, "{s}/.nioxs/models/{s}", .{ home, fname });
-        owned_model_path = full;
-        break :blk full;
-    };
-
+fn runInference(
+    allocator: std.mem.Allocator,
+    model_path: []const u8,
+    user_prompt: []const u8,
+    max_tokens: usize,
+    temp: f32,
+    repeat_penalty: f32,
+    capture_only: bool,
+) !?[]u8 {
     var gf = try gguf.GgufFile.open(allocator, model_path);
     defer gf.deinit();
     const cfg = gf.cfg;
@@ -328,6 +255,9 @@ pub fn main() !void {
     var history = std.ArrayList(u32).init(allocator);
     defer history.deinit();
 
+    var captured = std.ArrayList(u8).init(allocator);
+    errdefer captured.deinit();
+
     var fence_count: usize = 0;
     var backtick_run: usize = 0;
     var last_char: u8 = '\n';
@@ -406,14 +336,16 @@ pub fn main() !void {
         rmsNorm(xb, x, out_norm.ptr, cfg.rms_eps);
         try pool.matmul(embd.info.dtype, embd.ptr, cfg.vocab_size, cfg.dim, xb, logits);
 
-        // Apply repetition penalty (1.15) over recent generated/prompt tokens
-        const h_start = if (history.items.len > 64) history.items.len - 64 else 0;
-        for (history.items[h_start..]) |prev_tok| {
-            if (prev_tok < logits.len) {
-                if (logits[prev_tok] > 0.0) {
-                    logits[prev_tok] /= 1.15;
-                } else {
-                    logits[prev_tok] *= 1.15;
+        // Apply repetition penalty over recent generated tokens
+        if (repeat_penalty > 1.0) {
+            const h_start = if (history.items.len > 64) history.items.len - 64 else 0;
+            for (history.items[h_start..]) |prev_tok| {
+                if (prev_tok < logits.len) {
+                    if (logits[prev_tok] > 0.0) {
+                        logits[prev_tok] /= repeat_penalty;
+                    } else {
+                        logits[prev_tok] *= repeat_penalty;
+                    }
                 }
             }
         }
@@ -439,13 +371,159 @@ pub fn main() !void {
             }
             last_char = ch;
         }
-        try stdout.writeAll(tok_buf.items);
+        if (capture_only) {
+            try captured.appendSlice(tok_buf.items);
+        } else {
+            try stdout.writeAll(tok_buf.items);
+        }
         token = next_tok;
     }
+
+    if (capture_only) {
+        return try captured.toOwnedSlice();
+    }
+    captured.deinit();
     if (fence_count % 2 == 1) {
         if (last_char != '\n') try stdout.writeByte('\n');
         try stdout.writeAll("```\n");
     } else {
         try stdout.writeByte('\n');
     }
+    return null;
+}
+
+pub fn main() !void {
+    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    defer _ = gpa.deinit();
+    const allocator = gpa.allocator();
+
+    const args = try std.process.argsAlloc(allocator);
+    defer std.process.argsFree(allocator, args);
+
+    if (args.len < 2) {
+        printUsage();
+        return;
+    }
+
+    var explicit_model: ?[]const u8 = null;
+    var subcmd: ?[]const u8 = null;
+    var explicit_pod: ?[]const u8 = null;
+    var use_scout = false;
+    var max_tokens: usize = 256;
+    var explicit_temp: ?f32 = null;
+    var prompt_parts = std.ArrayList([]const u8).init(allocator);
+    defer prompt_parts.deinit();
+
+    var ai: usize = 1;
+    if (ai < args.len) {
+        const first = args[ai];
+        if (std.mem.eql(u8, first, "orca-xxs") or
+            std.mem.eql(u8, first, "orca-xs") or
+            std.mem.eql(u8, first, "owl") or
+            std.mem.eql(u8, first, "owl-xs") or
+            std.mem.eql(u8, first, "mink") or
+            std.mem.eql(u8, first, "mink-xs"))
+        {
+            subcmd = first;
+            ai += 1;
+        }
+    }
+
+    while (ai < args.len) : (ai += 1) {
+        const a = args[ai];
+        if (std.mem.eql(u8, a, "-h") or std.mem.eql(u8, a, "--help")) {
+            printUsage();
+            return;
+        } else if ((std.mem.eql(u8, a, "-m") or std.mem.eql(u8, a, "--model")) and ai + 1 < args.len) {
+            ai += 1;
+            explicit_model = args[ai];
+        } else if (std.mem.eql(u8, a, "--pod") and ai + 1 < args.len) {
+            ai += 1;
+            explicit_pod = args[ai];
+        } else if (std.mem.eql(u8, a, "--scout")) {
+            use_scout = true;
+        } else if ((std.mem.eql(u8, a, "-n") or std.mem.eql(u8, a, "--max-tokens")) and ai + 1 < args.len) {
+            ai += 1;
+            max_tokens = try std.fmt.parseInt(usize, args[ai], 10);
+        } else if (std.mem.eql(u8, a, "--temp") and ai + 1 < args.len) {
+            ai += 1;
+            explicit_temp = try std.fmt.parseFloat(f32, args[ai]);
+        } else {
+            try prompt_parts.append(a);
+        }
+    }
+
+    if (subcmd == null and explicit_model == null) {
+        printUsage();
+        return;
+    }
+
+    const user_prompt = try std.mem.join(allocator, " ", prompt_parts.items);
+    defer allocator.free(user_prompt);
+    if (user_prompt.len == 0) {
+        printUsage();
+        return;
+    }
+
+    const home = std.posix.getenv("HOME") orelse "/home/mn";
+    const is_orca_xxs = if (subcmd) |sc| std.mem.eql(u8, sc, "orca-xxs") else false;
+    const temp: f32 = explicit_temp orelse (if (is_orca_xxs) @as(f32, 0.1) else @as(f32, 0.35));
+    const repeat_penalty: f32 = if (is_orca_xxs) 1.05 else 1.15;
+
+    if (explicit_model) |m| {
+        _ = try runInference(allocator, m, user_prompt, max_tokens, temp, repeat_penalty, false);
+        return;
+    }
+
+    const sc = subcmd.?;
+    if (is_orca_xxs) {
+        const base_path = try std.fmt.allocPrint(allocator, "{s}/.nioxs/models/orca-xxs-70m-q8_0.gguf", .{home});
+        defer allocator.free(base_path);
+
+        if (explicit_pod) |pod| {
+            const pod_path = try std.fmt.allocPrint(allocator, "{s}/.nioxs/models/orca-xxs-{s}-70m-q8_0.gguf", .{ home, pod });
+            defer allocator.free(pod_path);
+            const chosen = if (fileExists(pod_path)) pod_path else base_path;
+            _ = try runInference(allocator, chosen, user_prompt, max_tokens, temp, repeat_penalty, false);
+            return;
+        }
+
+        const lead_path = try std.fmt.allocPrint(allocator, "{s}/.nioxs/models/orca-xxs-lead-70m-q8_0.gguf", .{home});
+        defer allocator.free(lead_path);
+        if (fileExists(lead_path)) {
+            const lead_out = (try runInference(allocator, lead_path, user_prompt, 64, 0.0, repeat_penalty, true)).?;
+            defer allocator.free(lead_out);
+
+            if (extractRoutePod(lead_out)) |pod| {
+                const pod_path = try std.fmt.allocPrint(allocator, "{s}/.nioxs/models/orca-xxs-{s}-70m-q8_0.gguf", .{ home, pod });
+                defer allocator.free(pod_path);
+                if (fileExists(pod_path)) {
+                    std.debug.print("[orca-xxs] routed -> {s}\n", .{pod});
+                    _ = try runInference(allocator, pod_path, user_prompt, max_tokens, temp, repeat_penalty, false);
+                } else {
+                    std.debug.print("[orca-xxs] routed -> {s} (pod not installed; using orca-xxs-70m-q8_0.gguf)\n", .{pod});
+                    _ = try runInference(allocator, base_path, user_prompt, max_tokens, temp, repeat_penalty, false);
+                }
+            } else {
+                const stdout = std.io.getStdOut().writer();
+                try stdout.writeAll(lead_out);
+                try stdout.writeByte('\n');
+            }
+            return;
+        }
+
+        _ = try runInference(allocator, base_path, user_prompt, max_tokens, temp, repeat_penalty, false);
+        return;
+    }
+
+    const pod_name = explicit_pod orelse "coding-expertise";
+    const model_path = if (std.mem.eql(u8, sc, "owl") or std.mem.eql(u8, sc, "owl-xs"))
+        try std.fmt.allocPrint(allocator, "{s}/.nioxs/models/owl-xs-135m-q4_k_m.gguf", .{home})
+    else if (std.mem.eql(u8, sc, "mink") or std.mem.eql(u8, sc, "mink-xs"))
+        try std.fmt.allocPrint(allocator, "{s}/.nioxs/models/{s}", .{ home, if (use_scout) "mink-xs-scout-135m-q4_k_m.gguf" else "mink-xs-builder-135m-q4_k_m.gguf" })
+    else
+        try std.fmt.allocPrint(allocator, "{s}/.nioxs/models/orca-xs-{s}-135m-q4_k_m.gguf", .{ home, pod_name });
+    defer allocator.free(model_path);
+
+    _ = try runInference(allocator, model_path, user_prompt, max_tokens, temp, repeat_penalty, false);
 }
