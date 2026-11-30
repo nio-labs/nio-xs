@@ -136,15 +136,44 @@ fn fileExists(path: []const u8) bool {
     return true;
 }
 
+const KNOWN_XXS_PODS = [_][]const u8{
+    "code-qa",
+    "code-fix",
+    "cli-devops",
+    "sql-data",
+    "web-api",
+    "general-chat",
+    "docs-summary",
+    "explain-simple",
+    "writing-email",
+    "grammar-edit",
+    "math-logic",
+    "reasoning-think",
+    "planning-tasks",
+    "science-tech",
+    "history-world",
+    "health-wellness",
+    "finance-basics",
+    "travel-local",
+    "home-diy",
+    "security-privacy",
+};
+
 fn extractRoutePod(text: []const u8) ?[]const u8 {
     const start_tag = "<route>";
     const end_tag = "</route>";
-    const s_idx = std.mem.indexOf(u8, text, start_tag) orelse return null;
-    const after = text[s_idx + start_tag.len ..];
-    const e_idx = std.mem.indexOf(u8, after, end_tag) orelse return null;
-    const pod = std.mem.trim(u8, after[0..e_idx], " \t\r\n");
-    if (pod.len == 0 or pod.len > 64) return null;
-    return pod;
+    if (std.mem.indexOf(u8, text, start_tag)) |s_idx| {
+        const after = text[s_idx + start_tag.len ..];
+        if (std.mem.indexOf(u8, after, end_tag)) |e_idx| {
+            const pod = std.mem.trim(u8, after[0..e_idx], " \t\r\n");
+            if (pod.len > 0 and pod.len <= 64) return pod;
+        }
+    }
+    const trimmed = std.mem.trim(u8, text, " \t\r\n");
+    for (KNOWN_XXS_PODS) |known| {
+        if (std.mem.eql(u8, trimmed, known)) return known;
+    }
+    return null;
 }
 
 fn runInference(
