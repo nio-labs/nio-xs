@@ -41,7 +41,9 @@ impl OwlFolio {
 
     pub fn system_prompt(self) -> &'static str {
         match self {
-            Self::Kids => "You are Owl (Kids Folio), a warm children's storyteller created by Nio Labs. Write strictly in English.",
+            Self::Kids => {
+                "You are Owl (Kids Folio), a warm children's storyteller created by Nio Labs. Write strictly in English."
+            }
             Self::Encyclopedia => {
                 "You are Owl (Encyclopedia Folio), created by Nio Labs. Answer strictly in English from the provided passage or context. If the context does not contain the answer, say 'Not supported by passage.'"
             }
@@ -92,15 +94,19 @@ pub fn parse_route_and_chapters(raw: &str) -> (OwlFolio, usize) {
     };
     let chapters = parts
         .next()
-        .and_then(|s| s.trim_matches(|c: char| !c.is_ascii_digit()).parse::<usize>().ok())
+        .and_then(|s| {
+            s.trim_matches(|c: char| !c.is_ascii_digit())
+                .parse::<usize>()
+                .ok()
+        })
         .unwrap_or(1)
         .clamp(1, 20);
-    let effective_chapters = if matches!(folio, OwlFolio::Kids | OwlFolio::Novel | OwlFolio::Romance)
-    {
-        chapters
-    } else {
-        1
-    };
+    let effective_chapters =
+        if matches!(folio, OwlFolio::Kids | OwlFolio::Novel | OwlFolio::Romance) {
+            chapters
+        } else {
+            1
+        };
     (folio, effective_chapters)
 }
 
@@ -121,9 +127,13 @@ async fn route_folio_and_chapters(engine: &mut AstEngine, prompt: &str) -> (OwlF
 pub fn strip_leading_chapter_heading(text: &str) -> String {
     let trimmed = text.trim_start();
     let first_line = trimmed.lines().next().unwrap_or("");
-    let norm = first_line.trim_start_matches(['#', '*', ' ']).to_ascii_lowercase();
+    let norm = first_line
+        .trim_start_matches(['#', '*', ' '])
+        .to_ascii_lowercase();
     if norm.starts_with("chapter ") {
-        trimmed[first_line.len()..].trim_start_matches(['\r', '\n']).to_string()
+        trimmed[first_line.len()..]
+            .trim_start_matches(['\r', '\n'])
+            .to_string()
     } else {
         text.to_string()
     }
@@ -132,7 +142,9 @@ pub fn strip_leading_chapter_heading(text: &str) -> String {
 pub fn trim_to_clean_chapter_end(text: &str) -> String {
     let mut kept_lines = Vec::new();
     for (idx, line) in text.lines().enumerate() {
-        let norm = line.trim_start_matches(['#', '*', ' ']).to_ascii_lowercase();
+        let norm = line
+            .trim_start_matches(['#', '*', ' '])
+            .to_ascii_lowercase();
         if idx > 0 && norm.starts_with("chapter ") {
             break;
         }
@@ -165,7 +177,9 @@ pub fn extract_chapter_beat(story_bible: &str, ch: usize) -> String {
     let prefix_ch = format!("chapter {ch}");
     let mut lines = Vec::new();
     for line in story_bible.lines() {
-        let low = line.trim_start_matches(['#', '*', '-', ' ']).to_ascii_lowercase();
+        let low = line
+            .trim_start_matches(['#', '*', '-', ' '])
+            .to_ascii_lowercase();
         let is_any_ch = low.starts_with("chapter ")
             || low
                 .chars()
@@ -345,9 +359,12 @@ async fn run_multi_chapter(
         }
     );
     let mut bible_rx = if let Some(ref srv) = server {
-        srv.stream_completion(&bible_prompt, 384, 0.35, 0.85).await?
+        srv.stream_completion(&bible_prompt, 384, 0.35, 0.85)
+            .await?
     } else {
-        engine.generate_stream(bible_prompt, 384, 0.35, 0.85).await?
+        engine
+            .generate_stream(bible_prompt, 384, 0.35, 0.85)
+            .await?
     };
     let mut story_bible = String::new();
     while let Some(chunk) = bible_rx.recv().await {
@@ -371,7 +388,8 @@ async fn run_multi_chapter(
             )
         };
         let mut ch_rx = if let Some(ref srv) = server {
-            srv.stream_completion(&ch_prompt, max_tokens_per_chapter, 0.55, 0.85).await?
+            srv.stream_completion(&ch_prompt, max_tokens_per_chapter, 0.55, 0.85)
+                .await?
         } else {
             engine
                 .generate_stream(ch_prompt, max_tokens_per_chapter, 0.55, 0.85)
@@ -397,7 +415,9 @@ async fn run_multi_chapter(
             }
             // Stop cleanly if the model starts a subsequent chapter heading mid-stream.
             if let Some(nl) = pending.find('\n') {
-                let after = pending[nl + 1..].trim_start_matches(['#', '*', ' ']).to_ascii_lowercase();
+                let after = pending[nl + 1..]
+                    .trim_start_matches(['#', '*', ' '])
+                    .to_ascii_lowercase();
                 if after.starts_with("chapter ") {
                     let before = &pending[..nl];
                     let clean_tail = trim_to_clean_chapter_end(before);
@@ -434,7 +454,9 @@ async fn run_multi_chapter(
             let candidate = if header_done {
                 pending.trim_end().to_string()
             } else {
-                strip_leading_chapter_heading(&pending).trim_end().to_string()
+                strip_leading_chapter_heading(&pending)
+                    .trim_end()
+                    .to_string()
             };
             let ends_cleanly = candidate
                 .chars()
@@ -593,18 +615,14 @@ fn resolve_folio_lora(models_dir: &Path, folio: OwlFolio, is_xs: bool) -> Option
             .join("owl_05b_loras")
             .join(format!("owl-0.5b.{}", folio.slug()))
     };
-    if base.is_dir() {
-        Some(base)
-    } else {
-        None
-    }
+    if base.is_dir() { Some(base) } else { None }
 }
 
 pub fn extract_atlas_query_terms(query: &str) -> Vec<String> {
     const STOP: &[&str] = &[
-        "the", "and", "for", "that", "this", "with", "from", "what", "who", "when", "where",
-        "why", "how", "was", "were", "are", "is", "can", "you", "tell", "about", "explain",
-        "does", "did", "built", "make", "made",
+        "the", "and", "for", "that", "this", "with", "from", "what", "who", "when", "where", "why",
+        "how", "was", "were", "are", "is", "can", "you", "tell", "about", "explain", "does", "did",
+        "built", "make", "made",
     ];
     query
         .split(|c: char| !c.is_ascii_alphanumeric())
@@ -858,7 +876,10 @@ pub async fn run_owl_cli(is_xs: bool, args: Vec<String>) -> Result<()> {
         eprintln!(
             "\x1b[1;36m[{tier_label}]\x1b[0m Mode: {} ({chapters} ch) | Base: {} | LoRA: {}",
             folio.label(),
-            model_path.file_name().and_then(|n| n.to_str()).unwrap_or("owl"),
+            model_path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("owl"),
             lora_path
                 .as_ref()
                 .map(|p| p.display().to_string())
@@ -912,7 +933,9 @@ pub async fn run_owl_cli(is_xs: bool, args: Vec<String>) -> Result<()> {
                 web_block = format!("[Owl Web Scout — Live Search Results]\n{web_out}\n\n");
             } else if !force_web {
                 if verbose {
-                    eprintln!("\x1b[1;33m[Atlas Fact Guard]\x1b[0m No matching entry in atlas-core or Web Scout.");
+                    eprintln!(
+                        "\x1b[1;33m[Atlas Fact Guard]\x1b[0m No matching entry in atlas-core or Web Scout."
+                    );
                 }
                 println!("Not supported by local Atlas Knowledge Folio.");
                 return Ok(());
@@ -945,7 +968,8 @@ pub async fn run_owl_cli(is_xs: bool, args: Vec<String>) -> Result<()> {
         "<|im_start|>system\n{}<|im_end|>\n<|im_start|>user\n{user_msg}<|im_end|>\n<|im_start|>assistant\n",
         folio.system_prompt()
     );
-    let is_grounded = explicit_folio.is_some_and(|f| matches!(f, OwlFolio::Encyclopedia | OwlFolio::Finance))
+    let is_grounded = explicit_folio
+        .is_some_and(|f| matches!(f, OwlFolio::Encyclopedia | OwlFolio::Finance))
         || csv_guard.is_some()
         || atlas_retrieved
         || !context_block.is_empty();
@@ -954,8 +978,7 @@ pub async fn run_owl_cli(is_xs: bool, args: Vec<String>) -> Result<()> {
     let mut rx = engine
         .generate_stream(formatted, max_tokens, temp, 0.90)
         .await?;
-    let auto_web_eligible =
-        !atlas_passages.is_empty() && !force_web && context_block.is_empty();
+    let auto_web_eligible = !atlas_passages.is_empty() && !force_web && context_block.is_empty();
     if auto_web_eligible {
         let mut initial = String::new();
         while let Some(chunk) = rx.recv().await {
@@ -967,7 +990,9 @@ pub async fn run_owl_cli(is_xs: bool, args: Vec<String>) -> Result<()> {
             .contains("not supported by passage")
         {
             if verbose {
-                eprintln!("\x1b[1;36m[Owl Web Scout]\x1b[0m atlas-core passage did not answer -> searching web for: {prompt}");
+                eprintln!(
+                    "\x1b[1;36m[Owl Web Scout]\x1b[0m atlas-core passage did not answer -> searching web for: {prompt}"
+                );
             }
             let web_out = crate::meerkat::execute_tool("web_search", &prompt).await;
             if !web_out.trim().is_empty() && !web_out.starts_with("web_search error") {
@@ -1031,7 +1056,9 @@ mod tests {
             "Yuki looked up."
         );
         assert_eq!(
-            trim_to_clean_chapter_end("Echo stepped forward. The night was filled with\n### Chapter 3: Next\nMore text"),
+            trim_to_clean_chapter_end(
+                "Echo stepped forward. The night was filled with\n### Chapter 3: Next\nMore text"
+            ),
             "Echo stepped forward."
         );
         assert_eq!(

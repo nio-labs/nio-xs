@@ -1007,10 +1007,7 @@ impl AstEngine {
                 "nio-cuda.Q4_K_M.gguf",
                 "nio-cuda.Q4_0.gguf",
             ],
-            "orca-xxs" | "orca_xxs" => &[
-                "orca-xxs-70m-q8_0.gguf",
-                "orca-xxs-70m-q4_k_m.gguf",
-            ],
+            "orca-xxs" | "orca_xxs" => &["orca-xxs-70m-q8_0.gguf", "orca-xxs-70m-q4_k_m.gguf"],
             _ => &[
                 "nio-ray-ast.Q4_0.gguf",
                 "nio-ray-moe.Q4_K_M.gguf",

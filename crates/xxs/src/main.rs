@@ -3,9 +3,7 @@ use nioxs_engine::{AstEngine, DevicePreference};
 use std::io::{self, Write};
 
 fn print_usage() {
-    eprintln!(
-        "Usage: nioxxs [-n <max_tokens>] [--cpu|--gpu|--auto] <prompt>"
-    );
+    eprintln!("Usage: nioxxs [-n <max_tokens>] [--cpu|--gpu|--auto] <prompt>");
 }
 
 fn main() -> Result<()> {
