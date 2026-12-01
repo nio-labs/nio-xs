@@ -869,6 +869,31 @@ def run(prompt: str) -> str:
           <div class="faq-item"><h3>How does NioXS compare to a traditional reverse proxy?</h3><p>Unlike raw proxies, NioXS embeds NioViper (Terminal Swiss Gear), NioRay (1.54B Code Synthesizer), NioNano, Anti-Hallucination AST symbol validation, and cryptographic action logging in NioDB.</p></div>
           <div class="faq-item"><h3>Where can I find the API and setup details?</h3><p>See the <a href="https://github.com/nio-labs/nio-xs/blob/main/README.md" target="_blank" rel="noreferrer">README</a>, <a href="https://github.com/nio-labs/nio-xs/blob/main/docs/DEVELOPMENT.md" target="_blank" rel="noreferrer">development guide</a>, and <a href="https://github.com/nio-labs/nio-xs/blob/main/contracts/README.md" target="_blank" rel="noreferrer">API contracts</a>.</p></div>
         </section>
+        <!-- 16. WHEN TO USE NIOXS VS NIOXXS -->
+        <section id="nioxs-vs-nioxxs" class="doc-section">
+          <h2>16. When to Use <code>nioxs</code> vs. <code>nioxxs</code></h2>
+          <p><code>nio-xs</code> ships two native runtimes: <strong><code>nioxs</code></strong> (Rust, full-featured coding &amp; gateway runtime) and <strong><code>nioxxs</code></strong> (Zig, ultra-lightweight <code>&lt; 80 MB</code> Peak RSS edge binary in <code>crates/xxs-zig</code>).</p>
+          <div class="table-container">
+            <table>
+              <thead>
+                <tr><th>Dimension</th><th><code>nioxs</code> (Rust Runtime)</th><th><code>nioxxs</code> (Zig Ultra-Light Runtime)</th></tr>
+              </thead>
+              <tbody>
+                <tr><td><strong>Peak RAM (<code>RSS</code>)</strong></td><td><code>~200 MB – 1.8+ GB</code> depending on tier</td><td><strong><code>70.7 – 78.9 MB</code></strong> (<code>&lt; 80 MB</code> always, 1 pod at a time)</td></tr>
+                <tr><td><strong>Target Hardware</strong></td><td>Laptops, desktops, workstations, Raspberry Pi 4/5 (<code>2 GB+</code> RAM)</td><td>Raspberry Pi Zero, <code>256–512 MB</code> IoT boards, tiny containers</td></tr>
+                <tr><td><strong>Best For</strong></td><td>Multi-file coding, <code>--verify</code> self-repair, HumanEval/MBPP, <code>:7460</code> API gateway</td><td>Small decisions, simple Q&amp;A, plain-English explanations, grammar/email edits, quick CLI/Git commands</td></tr>
+                <tr><td><strong>Not For</strong></td><td>Sub-100 MB RAM micro-devices</td><td>Heavy coding/SQL, long-context PDFs/logs (<code>max_length=320</code>), simultaneous multi-pod loading</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <h3>Common <code>Orca XXS</code> (<code>nioxxs</code>) Use Cases</h3>
+          <ul>
+            <li><strong>Raspberry Pi Zero &amp; <code>256–512 MB</code> IoT Boards:</strong> Offline Linux/Git/Docker command helper (<code>ops-cli</code>) and troubleshooting checklists (<code>reasoner</code>) without OOM.</li>
+            <li><strong>Air-Gapped / Travel Laptops:</strong> Fast everyday Q&amp;A (<code>general</code>) and plain-English concept explanations (<code>explain-docs</code>) with zero internet.</li>
+            <li><strong>Tiny Containers &amp; Sidecars:</strong> <code>&lt; 80 MB</code> Peak RSS helper (<code>~386 MiB</code> disk) for small decision pros/cons, grammar/tone cleanup (<code>writing-edit</code>), and status drafts.</li>
+            <li><strong>Legacy Low-RAM Machines:</strong> <code>~1.0–2.5s</code> CPU responses on hardware that cannot fit <code>0.5B–1.5B</code> models.</li>
+          </ul>
+        </section>
       </div>
     </main>
   </div>
