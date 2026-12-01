@@ -1848,6 +1848,7 @@ Environment: NIOXS_LISTEN (127.0.0.1:7460), NIOXS_DEVICE (auto|cpu|gpu), NIOXS_D
             std::path::PathBuf::from(&home).join(".nioxs/models"),
         ];
         let models_dir = nioxs_artifacts::resolve_models_dir();
+        ensure_orca_fleet_ready(&tier, &models_dir);
         let tok_candidates = [
             models_dir.join("orca-tokenizer.json"),
             std::path::PathBuf::from("models/orca_lead_1_5b_instruct_tuned/tokenizer.json"),
@@ -4573,6 +4574,23 @@ async fn run_orca_xs_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
     Ok(())
 }
 
+fn ensure_orca_fleet_ready(tier: &str, models_dir: &std::path::Path) {
+    let prefixes: &[&str] = match tier {
+        "nano" => &["orca-nano", "orca-tokenizer"],
+        "omni" => &["orca-nano", "orca-mini", "orca-tokenizer"],
+        "s" => &["orca-nano", "orca-xs-lead", "orca-xs-tokenizer", "orca-tokenizer"],
+        _ => &["orca-mini", "orca-tokenizer"],
+    };
+    for entry in nioxs_artifacts::default_manifest() {
+        if prefixes.iter().any(|p| entry.model_id.starts_with(p))
+            && !models_dir.join(&entry.filename).is_file()
+        {
+            eprintln!("\x1b[1;36m[Orca]\x1b[0m Auto-pulling {}...", entry.model_id);
+            let _ = nioxs_artifacts::ensure_model_ready(&entry.model_id, None);
+        }
+    }
+}
+
 async fn run_orca_pack_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
     if raw_args.is_empty() || matches!(raw_args[0].as_str(), "-h" | "--help") {
         println!(
@@ -4652,6 +4670,8 @@ async fn run_orca_pack_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
             .map(|d| d.join(name))
             .find(|p| p.is_file())
     };
+
+    ensure_orca_fleet_ready("omni", &models_dir);
 
     let tokenizer_path = [
         models_dir.join("orca-tokenizer.json"),
