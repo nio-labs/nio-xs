@@ -78,29 +78,34 @@ pub fn parse_folio_flag(flag: &str) -> Option<OwlFolio> {
 }
 
 pub fn parse_route_and_chapters(raw: &str) -> (OwlFolio, usize) {
-    let mut parts = raw.split_whitespace();
-    let mode_tok = parts
-        .next()
-        .unwrap_or("")
-        .trim_matches(|c: char| !c.is_ascii_alphanumeric())
-        .to_ascii_lowercase();
-    let folio = match mode_tok.as_str() {
-        "kids" => OwlFolio::Kids,
-        "finance" => OwlFolio::Finance,
-        "analyst" => OwlFolio::Analyst,
-        "novel" => OwlFolio::Novel,
-        "romance" => OwlFolio::Romance,
-        _ => OwlFolio::Encyclopedia,
-    };
-    let chapters = parts
-        .next()
-        .and_then(|s| {
-            s.trim_matches(|c: char| !c.is_ascii_digit())
+    let mut folio: Option<OwlFolio> = None;
+    let mut chapters: Option<usize> = None;
+    for part in raw.split_whitespace() {
+        let alpha = part
+            .trim_matches(|c: char| !c.is_ascii_alphanumeric())
+            .to_ascii_lowercase();
+        if folio.is_none() {
+            folio = match alpha.as_str() {
+                "kids" => Some(OwlFolio::Kids),
+                "finance" => Some(OwlFolio::Finance),
+                "analyst" => Some(OwlFolio::Analyst),
+                "novel" => Some(OwlFolio::Novel),
+                "romance" => Some(OwlFolio::Romance),
+                "encyclopedia" => Some(OwlFolio::Encyclopedia),
+                _ => None,
+            };
+        }
+        if chapters.is_none() {
+            if let Ok(n) = part
+                .trim_matches(|c: char| !c.is_ascii_digit())
                 .parse::<usize>()
-                .ok()
-        })
-        .unwrap_or(1)
-        .clamp(1, 20);
+            {
+                chapters = Some(n.clamp(1, 20));
+            }
+        }
+    }
+    let folio = folio.unwrap_or(OwlFolio::Encyclopedia);
+    let chapters = chapters.unwrap_or(1);
     let effective_chapters =
         if matches!(folio, OwlFolio::Kids | OwlFolio::Novel | OwlFolio::Romance) {
             chapters
@@ -110,33 +115,83 @@ pub fn parse_route_and_chapters(raw: &str) -> (OwlFolio, usize) {
     (folio, effective_chapters)
 }
 
-async fn route_folio_and_chapters(engine: &mut AstEngine, prompt: &str) -> (OwlFolio, usize) {
+fn infer_fallback_folio(prompt: &str, raw_tail: &str) -> OwlFolio {
+    let p = prompt.to_ascii_lowercase();
+    let r = raw_tail.to_ascii_lowercase();
+    if p.contains("bedtime") || p.contains("for kids") || p.contains("children") || p.contains("5-year-old") {
+        return OwlFolio::Kids;
+    }
+    if p.contains("romance") || p.contains("love story") {
+        return OwlFolio::Romance;
+    }
+    if p.contains("story")
+        || p.contains("novel")
+        || p.contains("chapter")
+        || p.contains("tale")
+        || p.contains("fiction")
+        || r.contains("chapter ")
+        || r.contains("title:")
+        || r.contains("once upon")
+    {
+        return OwlFolio::Novel;
+    }
+    if p.contains("revenue") || p.contains("margin") || p.contains("balance sheet") || p.contains("stock") {
+        return OwlFolio::Finance;
+    }
+    OwlFolio::Encyclopedia
+}
+
+async fn route_folio_and_chapters(
+    engine: &mut AstEngine,
+    prompt: &str,
+    verbose: bool,
+) -> (OwlFolio, usize) {
     let route_prompt = format!(
-        "<|im_start|>system\nClassify the user request as '<mode> <chapters>' where mode is kids, encyclopedia, finance, analyst, novel, or romance, and chapters is 1 for normal requests or 2-20 if the user asks for a multi-chapter or multi-page story.<|im_end|>\n<|im_start|>user\n{prompt}<|im_end|>\n<|im_start|>assistant\n"
+        "<|im_start|>system\nClassify the request as '<mode> <chapters>' where mode is kids, encyclopedia, finance, analyst, novel, or romance, and chapters is 1 (or 2-20 for multi-chapter stories).<|im_end|>\n<|im_start|>user\n{prompt}<|im_end|>\n<|im_start|>assistant\nMode: "
     );
     let Ok(mut rx) = engine.generate_stream(route_prompt, 6, 0.0, 1.0).await else {
-        return (OwlFolio::Encyclopedia, 1);
+        return (infer_fallback_folio(prompt, ""), 1);
     };
     let mut raw = String::new();
     while let Some(chunk) = rx.recv().await {
         raw.push_str(&chunk);
     }
-    parse_route_and_chapters(&raw)
+    let tail = raw.rsplit("Mode:").next().unwrap_or(&raw);
+    if verbose {
+        eprintln!("\x1b[1;35m[Owl Route]\x1b[0m raw={tail:?}");
+    }
+    let has_explicit_mode = tail.split_whitespace().any(|part| {
+        matches!(
+            part.trim_matches(|c: char| !c.is_ascii_alphanumeric())
+                .to_ascii_lowercase()
+                .as_str(),
+            "kids" | "finance" | "analyst" | "novel" | "romance" | "encyclopedia"
+        )
+    });
+    let (mut folio, ch) = parse_route_and_chapters(tail);
+    if !has_explicit_mode {
+        folio = infer_fallback_folio(prompt, tail);
+    }
+    (folio, ch)
 }
 
 pub fn strip_leading_chapter_heading(text: &str) -> String {
-    let trimmed = text.trim_start();
-    let first_line = trimmed.lines().next().unwrap_or("");
-    let norm = first_line
-        .trim_start_matches(['#', '*', ' '])
-        .to_ascii_lowercase();
-    if norm.starts_with("chapter ") {
-        trimmed[first_line.len()..]
-            .trim_start_matches(['\r', '\n'])
-            .to_string()
-    } else {
-        text.to_string()
+    let mut rest = text.trim_start();
+    loop {
+        let first_line = rest.lines().next().unwrap_or("");
+        let norm = first_line
+            .trim_start_matches(['#', '*', ' '])
+            .to_ascii_lowercase();
+        let is_scaffolding = norm.starts_with("chapter ")
+            || norm.starts_with("[story bible")
+            || norm.starts_with("[last scene");
+        if is_scaffolding && !first_line.is_empty() {
+            rest = rest[first_line.len()..].trim_start_matches(['\r', '\n', ' ']);
+        } else {
+            break;
+        }
     }
+    rest.to_string()
 }
 
 pub fn trim_to_clean_chapter_end(text: &str) -> String {
@@ -431,23 +486,17 @@ async fn run_multi_chapter(
                     continue;
                 }
             }
-            // Stream each completed sentence immediately so output streams live and never ends mid-sentence.
-            while let Some(pos) = pending.find(['.', '!', '?']) {
-                let after = &pending[pos + 1..];
-                if after.is_empty() {
-                    break;
-                }
-                let extra = after
-                    .chars()
-                    .next()
-                    .filter(|c| matches!(c, '"' | '”' | '\'' | '’'))
-                    .map(|c| c.len_utf8())
-                    .unwrap_or(0);
-                let split_at = pos + 1 + extra;
-                let sentence: String = pending.drain(..split_at).collect();
-                print!("{sentence}");
+            // Stream word-by-word once we know there is no subsequent chapter heading on the current line.
+            if let Some(nl) = pending.find('\n') {
+                let word_chunk: String = pending.drain(..=nl).collect();
+                print!("{word_chunk}");
                 let _ = std::io::Write::flush(&mut std::io::stdout());
-                chapter_text.push_str(&sentence);
+                chapter_text.push_str(&word_chunk);
+            } else if let Some(sp) = pending.rfind(' ') {
+                let word_chunk: String = pending.drain(..=sp).collect();
+                print!("{word_chunk}");
+                let _ = std::io::Write::flush(&mut std::io::stdout());
+                chapter_text.push_str(&word_chunk);
             }
         }
         if !hit_next_chapter && !pending.is_empty() {
@@ -777,7 +826,7 @@ pub async fn run_owl_cli(is_xs: bool, args: Vec<String>) -> Result<()> {
     let mut explicit_chapters: Option<usize> = None;
     let mut context_parts: Vec<String> = Vec::new();
     let mut prompt_parts: Vec<String> = Vec::new();
-    let mut max_tokens: usize = 512;
+    let mut max_tokens: usize = 1024;
     let mut verbose = false;
     let mut force_web = false;
     let mut device_pref = DevicePreference::Auto;
@@ -852,8 +901,8 @@ pub async fn run_owl_cli(is_xs: bool, args: Vec<String>) -> Result<()> {
     let (folio, chapters) = match (explicit_folio, explicit_chapters) {
         (Some(f), Some(c)) => (f, c),
         (Some(f), None) => {
-            if matches!(f, OwlFolio::Kids | OwlFolio::Novel) {
-                let (_, dyn_ch) = route_folio_and_chapters(&mut engine, &prompt).await;
+            if matches!(f, OwlFolio::Kids | OwlFolio::Novel | OwlFolio::Romance) {
+                let (_, dyn_ch) = route_folio_and_chapters(&mut engine, &prompt, verbose).await;
                 (f, dyn_ch)
             } else {
                 (f, 1)
@@ -862,9 +911,9 @@ pub async fn run_owl_cli(is_xs: bool, args: Vec<String>) -> Result<()> {
         (None, Some(c)) if csv_guard.is_some() => (OwlFolio::Finance, c),
         (None, None) if csv_guard.is_some() => (OwlFolio::Finance, 1),
         (None, c_opt) => {
-            let (mut f, dyn_ch) = route_folio_and_chapters(&mut engine, &prompt).await;
+            let (mut f, dyn_ch) = route_folio_and_chapters(&mut engine, &prompt, verbose).await;
             let ch = c_opt.unwrap_or(dyn_ch);
-            if ch > 1 && !matches!(f, OwlFolio::Kids | OwlFolio::Novel) {
+            if ch > 1 && !matches!(f, OwlFolio::Kids | OwlFolio::Novel | OwlFolio::Romance) {
                 f = OwlFolio::Novel;
             }
             (f, ch)
@@ -990,8 +1039,24 @@ pub async fn run_owl_cli(is_xs: bool, args: Vec<String>) -> Result<()> {
     let auto_web_eligible = !atlas_passages.is_empty() && !force_web && context_block.is_empty();
     if auto_web_eligible {
         let mut initial = String::new();
+        let mut streaming_live = false;
         while let Some(chunk) = rx.recv().await {
+            if streaming_live {
+                print!("{chunk}");
+                let _ = std::io::Write::flush(&mut std::io::stdout());
+                continue;
+            }
             initial.push_str(&chunk);
+            let lower = initial.to_ascii_lowercase();
+            if initial.len() >= 48 && !lower.contains("not supported") {
+                print!("{initial}");
+                let _ = std::io::Write::flush(&mut std::io::stdout());
+                streaming_live = true;
+            }
+        }
+        if streaming_live {
+            println!();
+            return Ok(());
         }
         if initial
             .trim()
