@@ -3,8 +3,8 @@ use nioxs_provider::{ActiveTurns, App, router};
 use nioxs_storage::NioDb;
 use std::sync::Arc;
 
-mod orca_xs;
 mod meerkat;
+mod orca_xs;
 mod owl_xs;
 mod skate_safety;
 mod stream_flow;
@@ -4234,12 +4234,7 @@ async fn run_orca_xs_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
     ]
     .into_iter()
     .find(|p| p.is_file())
-    .ok_or_else(|| {
-        anyhow::anyhow!(
-            "Missing orca-xs-tokenizer.json in {}",
-            models_dir.display()
-        )
-    })?;
+    .ok_or_else(|| anyhow::anyhow!("Missing orca-xs-tokenizer.json in {}", models_dir.display()))?;
 
     let scout_path = orca_xs::pod_gguf_path(&orca_dir, "web-scout");
     let guard_path = orca_xs::pod_gguf_path(&orca_dir, "guard");

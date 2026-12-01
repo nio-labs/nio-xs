@@ -558,14 +558,14 @@ pub fn compute_csv_guard(input: &str) -> Option<String> {
 fn resolve_owl_paths(models_dir: &Path, is_xs: bool) -> Result<(PathBuf, PathBuf)> {
     if is_xs {
         let tok = [models_dir.join("orca-xs-tokenizer.json")]
-        .into_iter()
-        .find(|p| p.is_file())
-        .ok_or_else(|| {
-            anyhow::anyhow!(
-                "Could not locate orca-xs-tokenizer.json in {} (run `nioxs pull owl-xs`)",
-                models_dir.display()
-            )
-        })?;
+            .into_iter()
+            .find(|p| p.is_file())
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "Could not locate orca-xs-tokenizer.json in {} (run `nioxs pull owl-xs`)",
+                    models_dir.display()
+                )
+            })?;
         let model = [models_dir.join("owl-xs-135m-q4_k_m.gguf")]
             .into_iter()
             .find(|p| p.is_file())
