@@ -886,7 +886,15 @@ pub async fn run_owl_cli(is_xs: bool, args: Vec<String>) -> Result<()> {
             (f, ch)
         }
     };
-    let lora_path = resolve_folio_lora(&models_dir, folio, is_xs);
+    let mut lora_path = resolve_folio_lora(&models_dir, folio, is_xs);
+    if lora_path.is_none() {
+        let pack_name = if is_xs { "owl-xs" } else { "owl" };
+        eprintln!("\x1b[1;36m[Owl]\x1b[0m Auto-pulling {pack_name} Folio LoRA pack...");
+        if let Err(e) = pull_lora_pack(pack_name).await {
+            eprintln!("\x1b[1;33m[Owl]\x1b[0m LoRA auto-pull warning: {e}");
+        }
+        lora_path = resolve_folio_lora(&models_dir, folio, is_xs);
+    }
 
     if verbose {
         let tier_label = if is_xs { "Owl XS" } else { "Owl 0.5B IQ3" };
