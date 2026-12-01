@@ -4365,7 +4365,7 @@ async fn run_orca_xs_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
             &lead_path,
             &tokenizer_path,
             device_pref,
-            "You are Orca XS Lead (135M). Route the request to the single best specialist pod name.",
+            orca_xs::lead_system_prompt(),
             &prompt,
             16,
             0.0,
@@ -4415,9 +4415,7 @@ async fn run_orca_xs_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
     let pod_sys = if asks_identity {
         "You are Orca XS (15x135M), created by Nio Labs — an ultra-light sequential micro-pod AI fleet. Answer directly and concisely.".to_string()
     } else {
-        format!(
-            "You are Orca XS '{chosen_pod}' Pod (135M), created by Nio Labs. Be ultra-concise, accurate, and zero-filler."
-        )
+        orca_xs::system_prompt_for_pod(&chosen_pod).to_string()
     };
     let pod_user = format!("{web_ctx}{relay_plan}{prompt}");
     let pod_prompt = format!(
@@ -4440,7 +4438,7 @@ async fn run_orca_xs_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
     // 4. Anti-Hallucination Guard Pod (135M) — run when grounded by web or verifying code
     let mut grounded = true;
     let mut guard_reason: Option<String> = None;
-    if !asks_identity && guard_path.is_file() {
+    if !asks_identity && (used_web || should_verify) && guard_path.is_file() {
         let guard_user = format!("[Context]\n{web_ctx}{prompt}\n\n[Draft]\n{draft}");
         let guard_raw = run_orca_xs_one(
             &guard_path,

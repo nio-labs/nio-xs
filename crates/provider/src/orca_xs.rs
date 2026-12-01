@@ -66,12 +66,46 @@ pub fn pod_gguf_path(dir: &Path, pod: &str) -> PathBuf {
 
 pub fn parse_lead_route(raw: &str) -> &'static str {
     let lower = raw.trim().to_ascii_lowercase();
-    for pod in ORCA_XS_PODS {
-        if lower.contains(pod) {
-            return pod;
+    for token in lower.split(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_') {
+        if token.is_empty() {
+            continue;
+        }
+        for pod in ORCA_XS_PODS {
+            if token == *pod {
+                return pod;
+            }
         }
     }
     "coding-expertise"
+}
+
+pub fn lead_system_prompt() -> &'static str {
+    "You are Orca XS Lead (135M). Reply with ONLY the single best pod id from: coding-expertise, reasoning-think, python, rust, typescript, go, cpp, sql, bash-cli, regex-cli, testing, security, systems, git-devops, web-api, data-json, architecture-diagrams, debugging, math-logic, docs-summary."
+}
+
+pub fn system_prompt_for_pod(pod: &str) -> &'static str {
+    match pod {
+        "reasoning-think" => "You are Orca XS Reasoning-Think (135M). Verify invariants and edge cases concisely in <think>...</think>, then give a clean solution.",
+        "python" => "You are Orca XS Python (135M). Write clean, accurate, idiomatic Python code.",
+        "rust" => "You are Orca XS Rust (135M). Write safe, idiomatic, compilable Rust code.",
+        "typescript" => "You are Orca XS TypeScript (135M). Write clean, well-typed TypeScript/JavaScript code.",
+        "go" => "You are Orca XS Go (135M). Write clean, idiomatic Go code.",
+        "cpp" => "You are Orca XS C++ (135M). Write clean, safe C/C++ code.",
+        "sql" => "You are Orca XS SQL (135M). Write accurate, clean SQL queries.",
+        "bash-cli" => "You are Orca XS Bash CLI (135M). Provide exact, safe shell and Linux commands.",
+        "regex-cli" => "You are Orca XS Regex & CLI (135M). Provide exact regex patterns and CLI one-liners.",
+        "testing" => "You are Orca XS Testing (135M). Write concise unit tests covering edge cases.",
+        "security" => "You are Orca XS Security (135M). Identify hazards and provide hardened, secure fixes.",
+        "systems" => "You are Orca XS Systems (135M). Provide accurate systems, concurrency, and OS-level solutions.",
+        "git-devops" => "You are Orca XS Git & DevOps (135M). Provide exact Git, Docker, and CI/CD commands.",
+        "web-api" => "You are Orca XS Web & API (135M). Write clean REST/GraphQL, HTTP, and JSON API code.",
+        "data-json" => "You are Orca XS Data & JSON (135M). Transform, parse, and validate JSON/CSV/data cleanly.",
+        "architecture-diagrams" => "You are Orca XS Architecture (135M). Design clear component breakdowns and concise diagrams.",
+        "debugging" => "You are Orca XS Debugging (135M). Diagnose the root cause and provide the minimal fix.",
+        "math-logic" => "You are Orca XS Math & Logic (135M). Solve step-by-step with exact verification.",
+        "docs-summary" => "You are Orca XS Docs & Summary (135M). Explain clearly in plain English or crisp bullets.",
+        _ => "You are Orca XS Coding Expertise (135M). Write clean, accurate, zero-filler code.",
+    }
 }
 
 pub fn parse_web_scout(raw: &str, fallback_query: &str) -> Option<String> {
@@ -111,7 +145,9 @@ mod tests {
     #[test]
     fn test_parse_lead_route() {
         assert_eq!(parse_lead_route("rust"), "rust");
+        assert_eq!(parse_lead_route("go"), "go");
         assert_eq!(parse_lead_route("Route: bash-cli\n"), "bash-cli");
+        assert_eq!(parse_lead_route("good algorithm"), "coding-expertise");
         assert_eq!(parse_lead_route("unknown-pod"), "coding-expertise");
     }
 
