@@ -3,7 +3,7 @@ use nioxs_provider::{ActiveTurns, App, router};
 use nioxs_storage::NioDb;
 use std::sync::Arc;
 
-mod baby_orca;
+mod orca_xs;
 mod meerkat;
 mod owl_xs;
 mod skate_safety;
@@ -1721,7 +1721,7 @@ Environment: NIOXS_LISTEN (127.0.0.1:7460), NIOXS_DEVICE (auto|cpu|gpu), NIOXS_D
     }
     if matches!(arg.as_deref(), Some("orca-xs")) {
         let raw_args: Vec<String> = std::env::args().skip(2).collect();
-        return Ok(run_baby_orca_cli(raw_args).await?);
+        return Ok(run_orca_xs_cli(raw_args).await?);
     }
     if matches!(arg.as_deref(), Some("owl")) {
         let raw_args: Vec<String> = std::env::args().skip(2).collect();
@@ -1893,22 +1893,10 @@ Environment: NIOXS_LISTEN (127.0.0.1:7460), NIOXS_DEVICE (auto|cpu|gpu), NIOXS_D
         }
 
         if tier == "s" && forced_pod.is_none() {
-            let lead_135m = [
-                models_dir.join("orca-xs-lead-135m-q4_k_m.gguf"),
-                models_dir.join("baby-orca-lead-135m-q4_k_m.gguf"),
-            ]
-            .into_iter()
-            .find(|p| p.is_file())
-            .unwrap_or_else(|| models_dir.join("orca-xs-lead-135m-q4_k_m.gguf"));
-            let baby_tok = [
-                models_dir.join("orca-xs-tokenizer.json"),
-                models_dir.join("baby-orca-tokenizer.json"),
-            ]
-            .into_iter()
-            .find(|p| p.is_file())
-            .unwrap_or_else(|| models_dir.join("orca-xs-tokenizer.json"));
-            if lead_135m.is_file() && baby_tok.is_file() {
-                let mut lead_eng = nioxs_engine::AstEngine::from_paths(lead_135m, baby_tok);
+            let lead_135m = models_dir.join("orca-xs-lead-135m-q4_k_m.gguf");
+            let orca_xs_tok = models_dir.join("orca-xs-tokenizer.json");
+            if lead_135m.is_file() && orca_xs_tok.is_file() {
+                let mut lead_eng = nioxs_engine::AstEngine::from_paths(lead_135m, orca_xs_tok);
                 lead_eng.set_device_preference(device_pref);
                 let lead_prompt = format!(
                     "<|im_start|>system\nRoute the user request to ONE pod id: coding, debugging, algo_reasoner, architect, math_logic, security_reasoner, test_reasoner, repair_reasoner, general_qa. Reply ONLY with the pod id.<|im_end|>\n<|im_start|>user\n{prompt}<|im_end|>\n<|im_start|>assistant\n"
@@ -4461,7 +4449,7 @@ async fn run_meerkat_turn(
                 }
                 let fresh_restart =
                     round > total_rounds.div_ceil(2) || (total_rounds >= 2 && round == 2);
-                let short_err = baby_orca::compact_verify_issue(&err);
+                let short_err = orca_xs::compact_verify_issue(&err);
                 println!(
                     "\x1b[1;33m[Mink Heal {round}/{total_rounds}{}]\x1b[0m {short_err}",
                     if fresh_restart { " fresh-restart" } else { "" }
@@ -4569,7 +4557,7 @@ async fn run_meerkat_turn(
                             .unwrap_or(0),
                     },
                 );
-                let short_first = baby_orca::compact_verify_issue(&first_err);
+                let short_first = orca_xs::compact_verify_issue(&first_err);
                 let _ = meerkat::append_memory(
                     mem_path,
                     "project",
@@ -4676,7 +4664,7 @@ async fn run_meerkat_turn(
     Ok(full_resp)
 }
 
-async fn run_baby_orca_one(
+async fn run_orca_xs_one(
     model_path: &std::path::Path,
     tokenizer_path: &std::path::Path,
     device_pref: nioxs_engine::DevicePreference,
@@ -4701,12 +4689,12 @@ async fn run_baby_orca_one(
     Ok(out)
 }
 
-async fn run_baby_orca_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
+async fn run_orca_xs_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
     if raw_args.is_empty() || matches!(raw_args[0].as_str(), "-h" | "--help") {
         println!(
             "Usage: nioxs orca-xs [--pod <name>] [--search] [--verify|--no-verify] [--retries <N>] [--verbose|-v] [--cpu|--gpu] [-n <max_tokens>] <prompt>"
         );
-        println!("Pods: {}", baby_orca::BABY_ORCA_PODS.join(", "));
+        println!("Pods: {}", orca_xs::ORCA_XS_PODS.join(", "));
         return Ok(());
     }
 
@@ -4763,30 +4751,28 @@ async fn run_baby_orca_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
     }
 
     let models_dir = nioxs_artifacts::resolve_models_dir();
-    let baby_dir = baby_orca::resolve_baby_orca_dir(&models_dir);
+    let orca_dir = orca_xs::resolve_orca_xs_dir(&models_dir);
     let tokenizer_path = [
         models_dir.join("orca-xs-tokenizer.json"),
-        baby_dir.join("orca-xs-tokenizer.json"),
-        models_dir.join("baby-orca-tokenizer.json"),
-        baby_dir.join("baby-orca-tokenizer.json"),
+        orca_dir.join("orca-xs-tokenizer.json"),
     ]
     .into_iter()
     .find(|p| p.is_file())
     .ok_or_else(|| {
         anyhow::anyhow!(
-            "Missing baby-orca-tokenizer.json in {}",
+            "Missing orca-xs-tokenizer.json in {}",
             models_dir.display()
         )
     })?;
 
-    let lead_path = baby_orca::pod_gguf_path(&baby_dir, "lead");
-    let scout_path = baby_orca::pod_gguf_path(&baby_dir, "web-scout");
-    let guard_path = baby_orca::pod_gguf_path(&baby_dir, "guard");
-    let reason_path = baby_orca::pod_gguf_path(&baby_dir, "reasoning-think");
+    let lead_path = orca_xs::pod_gguf_path(&orca_dir, "lead");
+    let scout_path = orca_xs::pod_gguf_path(&orca_dir, "web-scout");
+    let guard_path = orca_xs::pod_gguf_path(&orca_dir, "guard");
+    let reason_path = orca_xs::pod_gguf_path(&orca_dir, "reasoning-think");
     if !lead_path.is_file() {
         return Err(anyhow::anyhow!(
             "Could not locate Orca XS GGUFs in {}",
-            baby_dir.display()
+            orca_dir.display()
         ));
     }
 
@@ -4804,7 +4790,7 @@ async fn run_baby_orca_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
     };
     if web_query.is_none() && !asks_identity && scout_path.is_file() {
         println!("\x1b[1;36m[Orca XS]\x1b[0m Step 1/4: Web Scout...");
-        let scout_raw = run_baby_orca_one(
+        let scout_raw = run_orca_xs_one(
             &scout_path,
             &tokenizer_path,
             device_pref,
@@ -4814,7 +4800,7 @@ async fn run_baby_orca_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
             0.0,
         )
         .await?;
-        web_query = baby_orca::parse_web_scout(&scout_raw, &prompt);
+        web_query = orca_xs::parse_web_scout(&scout_raw, &prompt);
         if web_query.is_none()
             && !meerkat::looks_like_code_task(&prompt, "")
             && prompt.trim_end().ends_with('?')
@@ -4837,11 +4823,11 @@ async fn run_baby_orca_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
 
     // 2. Lead Router Pod (135M)
     let chosen_pod = if let Some(p) = forced_pod {
-        baby_orca::parse_lead_route(&p).to_string()
+        orca_xs::parse_lead_route(&p).to_string()
     } else if asks_identity {
         "docs-summary".to_string()
     } else {
-        let route_raw = run_baby_orca_one(
+        let route_raw = run_orca_xs_one(
             &lead_path,
             &tokenizer_path,
             device_pref,
@@ -4851,7 +4837,7 @@ async fn run_baby_orca_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
             0.0,
         )
         .await?;
-        baby_orca::parse_lead_route(&route_raw).to_string()
+        orca_xs::parse_lead_route(&route_raw).to_string()
     };
     println!("\x1b[1;36m[Orca XS]\x1b[0m Step 2/4: Lead -> {chosen_pod}");
 
@@ -4862,7 +4848,7 @@ async fn run_baby_orca_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
         && reason_path.is_file();
     let relay_plan = if use_relay {
         println!("\x1b[1;36m[Orca XS]\x1b[0m Relay: Planning via reasoning-think...");
-        let plan_raw = run_baby_orca_one(
+        let plan_raw = run_orca_xs_one(
             &reason_path,
             &tokenizer_path,
             device_pref,
@@ -4879,7 +4865,7 @@ async fn run_baby_orca_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
 
     // 3. Active Specialist Pod (135M, 1 pod at a time — buffered so final answer prints once)
     println!("\x1b[1;36m[Orca XS]\x1b[0m Step 3/4: Drafting via {chosen_pod}...");
-    let pod_path = baby_orca::pod_gguf_path(&baby_dir, &chosen_pod);
+    let pod_path = orca_xs::pod_gguf_path(&orca_dir, &chosen_pod);
     let active_pod_path = if pod_path.is_file() {
         pod_path
     } else {
@@ -4915,7 +4901,7 @@ async fn run_baby_orca_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
     let mut guard_reason: Option<String> = None;
     if !asks_identity && guard_path.is_file() {
         let guard_user = format!("[Context]\n{web_ctx}{prompt}\n\n[Draft]\n{draft}");
-        let guard_raw = run_baby_orca_one(
+        let guard_raw = run_orca_xs_one(
             &guard_path,
             &tokenizer_path,
             device_pref,
@@ -4925,7 +4911,7 @@ async fn run_baby_orca_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
             0.0,
         )
         .await?;
-        let (ok, reason) = baby_orca::parse_guard_verdict(&guard_raw);
+        let (ok, reason) = orca_xs::parse_guard_verdict(&guard_raw);
         grounded = ok;
         guard_reason = reason.map(|r| {
             if r.eq_ignore_ascii_case("incorrect programming language") && !should_verify {
@@ -4968,7 +4954,7 @@ async fn run_baby_orca_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
         for round in 1..=total_rounds {
             let issue = verify_err
                 .as_deref()
-                .map(baby_orca::compact_verify_issue)
+                .map(orca_xs::compact_verify_issue)
                 .or_else(|| guard_reason.clone())
                 .unwrap_or_else(|| "Need micro-<think> verification".to_string());
             let fresh_restart =
@@ -5300,7 +5286,7 @@ async fn run_orca_pack_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
             }
             let fresh_restart =
                 round > total_rounds.div_ceil(2) || (total_rounds >= 2 && round == 2);
-            let short_err = baby_orca::compact_verify_issue(&err);
+            let short_err = orca_xs::compact_verify_issue(&err);
             println!(
                 "\x1b[1;33m[Orca Pack Heal {round}/{total_rounds}{}]\x1b[0m {short_err}",
                 if fresh_restart { " fresh-restart" } else { "" }
