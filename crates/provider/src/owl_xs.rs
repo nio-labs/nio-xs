@@ -557,6 +557,16 @@ pub fn compute_csv_guard(input: &str) -> Option<String> {
 
 fn resolve_owl_paths(models_dir: &Path, is_xs: bool) -> Result<(PathBuf, PathBuf)> {
     if is_xs {
+        if !models_dir.join("owl-xs-135m-q4_k_m.gguf").is_file()
+            || !models_dir.join("orca-xs-tokenizer.json").is_file()
+        {
+            eprintln!(
+                "\x1b[1;36m[Owl XS]\x1b[0m Auto-pulling owl-xs-135m & orca-xs-tokenizer.json..."
+            );
+            if let Err(e) = nioxs_artifacts::ensure_model_ready("owl-xs-135m", None) {
+                eprintln!("\x1b[1;33m[Owl XS]\x1b[0m Auto-pull warning: {e}");
+            }
+        }
         let tok = [models_dir.join("orca-xs-tokenizer.json")]
             .into_iter()
             .find(|p| p.is_file())
@@ -576,6 +586,16 @@ fn resolve_owl_paths(models_dir: &Path, is_xs: bool) -> Result<(PathBuf, PathBuf
                 )
             })?;
         return Ok((model, tok));
+    }
+
+    if !models_dir.join("owl-0.5b-iq3_xxs.gguf").is_file()
+        || (!models_dir.join("orca-tokenizer.json").is_file()
+            && !models_dir.join("tiger-tokenizer.json").is_file())
+    {
+        eprintln!("\x1b[1;36m[Owl]\x1b[0m Auto-pulling owl-0.5b-iq3_xxs & orca-tokenizer.json...");
+        if let Err(e) = nioxs_artifacts::ensure_model_ready("owl-0.5b-iq3_xxs", None) {
+            eprintln!("\x1b[1;33m[Owl]\x1b[0m Auto-pull warning: {e}");
+        }
     }
 
     let tok = [

@@ -1857,13 +1857,14 @@ Environment: NIOXS_LISTEN (127.0.0.1:7460), NIOXS_DEVICE (auto|cpu|gpu), NIOXS_D
         ];
         let mut tokenizer_path = tok_candidates.iter().find(|p| p.is_file()).cloned();
         if tokenizer_path.is_none() {
-            let pull_tier = match tier.as_str() {
-                "nano" | "omni" | "s" => "nano",
-                _ => "mini",
+            let lead_id = match tier.as_str() {
+                "nano" | "omni" | "s" => "orca-nano-lead",
+                _ => "orca-mini-pod-0",
             };
-            let lead_id = format!("orca-{pull_tier}-lead");
             eprintln!("\x1b[1;36m[Orca]\x1b[0m Auto-pulling {lead_id} & orca-tokenizer.json...");
-            let _ = nioxs_artifacts::ensure_model_ready(&lead_id, None);
+            if let Err(e) = nioxs_artifacts::ensure_model_ready(lead_id, None) {
+                eprintln!("\x1b[1;33m[Orca]\x1b[0m Auto-pull warning ({lead_id}): {e}");
+            }
             tokenizer_path = tok_candidates.into_iter().find(|p| p.is_file());
         }
         let tokenizer_path =
@@ -2010,12 +2011,15 @@ Environment: NIOXS_LISTEN (127.0.0.1:7460), NIOXS_DEVICE (auto|cpu|gpu), NIOXS_D
                 _ => "mini",
             };
             let candidate_id = format!("orca-{pull_tier}-{kebab}");
+            let fallback_id = if pull_tier == "nano" {
+                "orca-nano-lead"
+            } else {
+                "orca-mini-pod-0"
+            };
             eprintln!("\x1b[1;36m[Orca]\x1b[0m Auto-pulling {candidate_id}...");
             if let Ok(p) = nioxs_artifacts::ensure_model_ready(&candidate_id, None) {
                 model_path = Some(p);
-            } else if let Ok(p) =
-                nioxs_artifacts::ensure_model_ready(&format!("orca-{pull_tier}-lead"), None)
-            {
+            } else if let Ok(p) = nioxs_artifacts::ensure_model_ready(fallback_id, None) {
                 model_path = Some(p);
             }
         }
