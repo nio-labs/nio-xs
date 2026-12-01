@@ -626,6 +626,15 @@ pub fn default_manifest() -> Vec<ModelArtifactEntry> {
             333_704_352,
         ),
         orca_entry_tag(
+            "v0.9.3",
+            "owl-0.5b-q4_k_m",
+            "Owl (0.5B Q4_K_M, vMicroLM Atlas)",
+            "Qwen/Qwen2.5-0.5B-Instruct (24L, Q4_K_M)",
+            "owl-0.5b-q4_k_m.gguf",
+            "e887e5217e4b62340ce2caeb6dca46f465fd58760b563092fa243733644e69c4",
+            397_807_744,
+        ),
+        orca_entry_tag(
             "v0.8.0",
             "owl-0.5b-iq3_xxs",
             "Owl (0.5B IQ3_XXS, vMicroLM Atlas)",

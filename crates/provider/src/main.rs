@@ -1052,7 +1052,7 @@ Environment: NIOXS_LISTEN (127.0.0.1:7460), NIOXS_DEVICE (auto|cpu|gpu), NIOXS_D
                 "mink-xs" => (vec!["mink-xs-"], None),
                 "owl-xs" => (vec!["owl-xs-135m", "orca-xs-tokenizer"], None),
                 "owl" => (
-                    vec!["owl-0.5b-iq3_xxs", "orca-tokenizer", "atlas-core-"],
+                    vec!["owl-0.5b-q4_k_m", "orca-tokenizer", "atlas-core-"],
                     None,
                 ),
                 "atlas-core" => (vec!["atlas-core-"], None),

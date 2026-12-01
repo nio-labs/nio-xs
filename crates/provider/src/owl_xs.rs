@@ -637,12 +637,14 @@ fn resolve_owl_paths(models_dir: &Path, is_xs: bool) -> Result<(PathBuf, PathBuf
         return Ok((model, tok));
     }
 
-    if !models_dir.join("owl-0.5b-iq3_xxs.gguf").is_file()
+    let has_owl_base = models_dir.join("owl-0.5b-q4_k_m.gguf").is_file()
+        || models_dir.join("owl-0.5b-iq3_xxs.gguf").is_file();
+    if !has_owl_base
         || (!models_dir.join("orca-tokenizer.json").is_file()
             && !models_dir.join("tiger-tokenizer.json").is_file())
     {
-        eprintln!("\x1b[1;36m[Owl]\x1b[0m Auto-pulling owl-0.5b-iq3_xxs & orca-tokenizer.json...");
-        if let Err(e) = nioxs_artifacts::ensure_model_ready("owl-0.5b-iq3_xxs", None) {
+        eprintln!("\x1b[1;36m[Owl]\x1b[0m Auto-pulling owl-0.5b-q4_k_m & orca-tokenizer.json...");
+        if let Err(e) = nioxs_artifacts::ensure_model_ready("owl-0.5b-q4_k_m", None) {
             eprintln!("\x1b[1;33m[Owl]\x1b[0m Auto-pull warning: {e}");
         }
     }
@@ -659,15 +661,18 @@ fn resolve_owl_paths(models_dir: &Path, is_xs: bool) -> Result<(PathBuf, PathBuf
             models_dir.display()
         )
     })?;
-    let model = [models_dir.join("owl-0.5b-iq3_xxs.gguf")]
-        .into_iter()
-        .find(|p| p.is_file())
-        .ok_or_else(|| {
-            anyhow::anyhow!(
-                "Could not locate owl-0.5b-iq3_xxs.gguf in {}",
-                models_dir.display()
-            )
-        })?;
+    let model = [
+        models_dir.join("owl-0.5b-q4_k_m.gguf"),
+        models_dir.join("owl-0.5b-iq3_xxs.gguf"),
+    ]
+    .into_iter()
+    .find(|p| p.is_file())
+    .ok_or_else(|| {
+        anyhow::anyhow!(
+            "Could not locate owl-0.5b-q4_k_m.gguf or owl-0.5b-iq3_xxs.gguf in {}",
+            models_dir.display()
+        )
+    })?;
     Ok((model, tok))
 }
 
