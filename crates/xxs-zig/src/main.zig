@@ -118,7 +118,7 @@ fn printUsage() void {
         \\Usage: nioxxs <orca-xxs|orca-xs|owl|owl-xs|mink|mink-xs> [options] <prompt>
         \\       nioxxs -m <model.gguf> [options] <prompt>
         \\Models:
-        \\  orca-xxs            Orca XXS 70.8M Q8_0 (Lead -> Pod handoff; --pod <name> for direct pod)
+        \\  orca-xxs            Orca XXS 15L Q4_K_M 6-pod fleet (Lead -> Reasoner/Action; --pod <name> for direct pod)
         \\  orca-xs             Orca XS 135M (use --pod <name>, default coding-expertise)
         \\  owl | owl-xs        Owl XS 135M Q4_K_M
         \\  mink | mink-xs      Mink XS 135M (builder; use --scout for scout)
@@ -137,38 +137,12 @@ fn fileExists(path: []const u8) bool {
 }
 
 const KNOWN_XXS_PODS = [_][]const u8{
-    "pod-0",
-    "pod-1",
-    "pod-2",
-    "pod-3",
-    "pod-4",
-    "pod-5",
+    "lead",
     "reasoner",
-    "algo-reasoner",
-    "repair-reasoner",
-    "test-reasoner",
-    "architect",
-    "security-reasoner",
-    "code-qa",
-    "code-fix",
-    "cli-devops",
-    "sql-data",
-    "web-api",
-    "general-chat",
-    "docs-summary",
-    "explain-simple",
-    "writing-email",
-    "grammar-edit",
-    "math-logic",
-    "reasoning-think",
-    "planning-tasks",
-    "science-tech",
-    "history-world",
-    "health-wellness",
-    "finance-basics",
-    "travel-local",
-    "home-diy",
-    "security-privacy",
+    "explain-docs",
+    "writing-edit",
+    "ops-cli",
+    "general",
 };
 
 const KNOWN_XS_PODS = [_][]const u8{
@@ -204,7 +178,7 @@ fn extractRoutePod(text: []const u8) ?[]const u8 {
             if (pod.len > 0 and pod.len <= 64) return pod;
         }
     }
-    const trimmed = std.mem.trim(u8, text, " \t\r\n");
+    const trimmed = std.mem.trim(u8, text, " \t\r\n.,:;");
     for (KNOWN_XXS_PODS) |known| {
         if (std.mem.eql(u8, trimmed, known)) return known;
     }
@@ -216,20 +190,23 @@ fn extractRoutePod(text: []const u8) ?[]const u8 {
 
 fn systemPromptForModel(model_path: []const u8) []const u8 {
     if (std.mem.indexOf(u8, model_path, "orca-xxs-lead") != null) {
-        return "You are Orca XXS Lead. Reply with ONLY the single best pod id from: pod-0 (Python/Go/Java/general backend), pod-1 (Rust/C/C++/Zig/systems), pod-2 (TypeScript/JS/React/Web/API), pod-3 (SQL/data/regex), pod-4 (Bash/Linux/Docker/Kubernetes/Git), pod-5 (Docs/summary/plain explanations), algo-reasoner (algorithms/math/recursion), repair-reasoner (fix bugs/errors), test-reasoner (unit tests), architect (system design/infra debug), security-reasoner (security).";
+        return "You are Orca XXS Lead. Reply with ONLY the single best pod id from: reasoner (planning, pros/cons, multi-step analysis or troubleshooting checklists), explain-docs (plain-English technical/concept explanations or text summaries), writing-edit (grammar fixes, email/message drafting, rewriting or tone editing), ops-cli (shell, Linux, Git, Docker, or CLI commands), general (everyday concise Q&A, definitions, or daily assistant tasks).";
     }
-    if (std.mem.indexOf(u8, model_path, "pod-0") != null) return "You are Orca XXS (Backend & General Code). Write clean, accurate Python, Go, Java, and algorithm code.";
-    if (std.mem.indexOf(u8, model_path, "pod-1") != null) return "You are Orca XXS (Systems & Native). Write clean, safe Rust, C, C++, Zig, and concurrency code.";
-    if (std.mem.indexOf(u8, model_path, "pod-2") != null) return "You are Orca XXS (Web & APIs). Write clean TypeScript, JavaScript, REST/GraphQL, and JSON code.";
-    if (std.mem.indexOf(u8, model_path, "pod-3") != null or std.mem.indexOf(u8, model_path, "sql-data") != null) return "You are Orca XXS (SQL & Data). Write accurate SQL queries, fix SQL issues, and handle JSON/CSV/regex cleanly.";
-    if (std.mem.indexOf(u8, model_path, "pod-4") != null) return "You are Orca XXS (CLI & DevOps). Give exact bash commands, Linux/Docker/Kubernetes debugging steps, and Git fixes.";
-    if (std.mem.indexOf(u8, model_path, "pod-5") != null) return "You are Orca XXS (Docs & Explain). Explain technical concepts clearly in plain English or crisp bullet points.";
-    if (std.mem.indexOf(u8, model_path, "algo-reasoner") != null) return "You are Orca XXS Algo Reasoner. Verify base cases and edge cases in <think>...</think>, then output correct code.";
-    if (std.mem.indexOf(u8, model_path, "repair-reasoner") != null) return "You are Orca XXS Repair Reasoner. Diagnose the exact bug in <think>...</think> and output the fixed code cleanly.";
-    if (std.mem.indexOf(u8, model_path, "test-reasoner") != null) return "You are Orca XXS Test Reasoner. Reason about boundary cases in <think>...</think> and write concise unit tests.";
-    if (std.mem.indexOf(u8, model_path, "architect") != null) return "You are Orca XXS Architect. Analyze root causes in <think>...</think> and give ordered debugging/design steps.";
-    if (std.mem.indexOf(u8, model_path, "security-reasoner") != null) return "You are Orca XXS Security Reasoner. Audit hazards in <think>...</think> and output the hardened fix.";
-    if (std.mem.indexOf(u8, model_path, "reasoner") != null) return "You are Orca XXS Reasoner. Think step-by-step in concise <think>...</think> bullets before giving the final answer.";
+    if (std.mem.indexOf(u8, model_path, "explain-docs") != null) {
+        return "You are Orca XXS Explain Docs. Explain concepts clearly in plain English or summarize text into crisp bullets.";
+    }
+    if (std.mem.indexOf(u8, model_path, "writing-edit") != null) {
+        return "You are Orca XXS Writing Edit. Fix grammar, rewrite clearly, or draft concise, natural emails and messages.";
+    }
+    if (std.mem.indexOf(u8, model_path, "ops-cli") != null) {
+        return "You are Orca XXS Ops CLI. Provide exact, safe shell, Linux, Git, or container commands and concise steps.";
+    }
+    if (std.mem.indexOf(u8, model_path, "general") != null) {
+        return "You are Orca XXS General. Answer everyday questions clearly, accurately, and concisely.";
+    }
+    if (std.mem.indexOf(u8, model_path, "reasoner") != null) {
+        return "You are Orca XXS Reasoner. Break down the task into a clear, concise 3-5 bullet plan or checklist.";
+    }
     return "You are Orca XXS, a concise, helpful assistant developed by Nio Labs.";
 }
 
@@ -538,7 +515,7 @@ fn ensureModelFile(allocator: std.mem.Allocator, models_dir: []const u8, filenam
 fn resolveXxsPodPath(allocator: std.mem.Allocator, models_dir: []const u8, pod: []const u8) ![]u8 {
     const q4_name = try std.fmt.allocPrint(allocator, "orca-xxs-{s}-80m-q4_k_m.gguf", .{pod});
     defer allocator.free(q4_name);
-    const q4_path = try std.fs.path.join(allocator, &.{ models_dir, q4_name });
+    const q4_path = try ensureModelFile(allocator, models_dir, q4_name);
     if (fileExists(q4_path)) return q4_path;
     allocator.free(q4_path);
 
@@ -748,32 +725,59 @@ pub fn main() !void {
             const pod_path = try resolveXxsPodPath(allocator, models_dir, pod);
             defer allocator.free(pod_path);
             if (fileExists(pod_path)) {
-                try runWithVerify(allocator, models_dir, pod_path, user_prompt, max_tokens, temp, repeat_penalty, active_retries);
+                _ = try runInference(allocator, pod_path, user_prompt, max_tokens, temp, repeat_penalty, false);
                 return;
             }
             const base_path = try ensureModelFile(allocator, models_dir, "orca-xxs-70m-q8_0.gguf");
             defer allocator.free(base_path);
-            try runWithVerify(allocator, models_dir, base_path, user_prompt, max_tokens, temp, repeat_penalty, active_retries);
+            _ = try runInference(allocator, base_path, user_prompt, max_tokens, temp, repeat_penalty, false);
             return;
         }
 
         const lead_path = try resolveXxsPodPath(allocator, models_dir, "lead");
         defer allocator.free(lead_path);
         if (fileExists(lead_path)) {
-            const lead_out = (try runInference(allocator, lead_path, user_prompt, 64, 0.0, repeat_penalty, true)).?;
+            const lead_out = (try runInference(allocator, lead_path, user_prompt, 32, 0.0, repeat_penalty, true)).?;
             defer allocator.free(lead_out);
 
             if (extractRoutePod(lead_out)) |pod| {
+                if (std.mem.eql(u8, pod, "reasoner")) {
+                    const reasoner_path = try resolveXxsPodPath(allocator, models_dir, "reasoner");
+                    defer allocator.free(reasoner_path);
+                    if (fileExists(reasoner_path)) {
+                        std.debug.print("[orca-xxs] routed -> reasoner -> general\n", .{});
+                        const plan = (try runInference(allocator, reasoner_path, user_prompt, max_tokens, temp, repeat_penalty, true)).?;
+                        defer allocator.free(plan);
+
+                        const general_path = try resolveXxsPodPath(allocator, models_dir, "general");
+                        defer allocator.free(general_path);
+                        if (fileExists(general_path)) {
+                            const handoff_prompt = try std.fmt.allocPrint(
+                                allocator,
+                                "Request: {s}\n\nPlan:\n{s}\n\nProvide a clear, concise final answer following the plan.",
+                                .{ user_prompt, plan },
+                            );
+                            defer allocator.free(handoff_prompt);
+                            _ = try runInference(allocator, general_path, handoff_prompt, max_tokens, temp, repeat_penalty, false);
+                        } else {
+                            const stdout = std.io.getStdOut().writer();
+                            try stdout.writeAll(plan);
+                            try stdout.writeByte('\n');
+                        }
+                        return;
+                    }
+                }
+
                 const pod_path = try resolveXxsPodPath(allocator, models_dir, pod);
                 defer allocator.free(pod_path);
                 if (fileExists(pod_path)) {
                     std.debug.print("[orca-xxs] routed -> {s}\n", .{pod});
-                    try runWithVerify(allocator, models_dir, pod_path, user_prompt, max_tokens, temp, repeat_penalty, active_retries);
+                    _ = try runInference(allocator, pod_path, user_prompt, max_tokens, temp, repeat_penalty, false);
                 } else {
                     const base_path = try ensureModelFile(allocator, models_dir, "orca-xxs-70m-q8_0.gguf");
                     defer allocator.free(base_path);
                     std.debug.print("[orca-xxs] routed -> {s} (pod not installed; using orca-xxs-70m-q8_0.gguf)\n", .{pod});
-                    try runWithVerify(allocator, models_dir, base_path, user_prompt, max_tokens, temp, repeat_penalty, active_retries);
+                    _ = try runInference(allocator, base_path, user_prompt, max_tokens, temp, repeat_penalty, false);
                 }
             } else {
                 const stdout = std.io.getStdOut().writer();
@@ -785,7 +789,7 @@ pub fn main() !void {
 
         const base_path = try ensureModelFile(allocator, models_dir, "orca-xxs-70m-q8_0.gguf");
         defer allocator.free(base_path);
-        try runWithVerify(allocator, models_dir, base_path, user_prompt, max_tokens, temp, repeat_penalty, active_retries);
+        _ = try runInference(allocator, base_path, user_prompt, max_tokens, temp, repeat_penalty, false);
         return;
     }
 

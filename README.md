@@ -96,6 +96,29 @@ irm https://raw.githubusercontent.com/nio-labs/nio-xs/main/install.ps1 | iex
 
 ---
 
+## ⚖️ When to Use `nioxs` vs. `nioxxs`
+
+`nio-xs` ships two native runtimes: **`nioxs`** (Rust, full-featured coding & gateway runtime) and **`nioxxs`** (Zig, ultra-lightweight `< 80 MB` Peak RSS edge binary in [`crates/xxs-zig`](crates/xxs-zig)).
+
+| Dimension | `nioxs` (Rust Runtime) | `nioxxs` (Zig Ultra-Light Runtime) |
+| :--- | :--- | :--- |
+| **Peak RAM (`RSS`)** | `~200 MB – 1.8+ GB` depending on tier | **`70.7 – 78.9 MB`** (`< 80 MB` always, 1 pod loaded at a time) |
+| **Target Hardware** | Laptops, desktops, workstations, Raspberry Pi 4/5 (`2 GB+` RAM) | **Very small devices** (Raspberry Pi Zero, `256–512 MB` RAM IoT boards, containers) |
+| **Model Fleets** | `Orca XS/S/Nano/Mini/Omni/Pack`, `Mink`, `Tiger`, `Beluga`, `Manta`, `Viper`, `Skate` | **`Orca XXS` (`15L Q4_K_M`, 6 pods, `~386 MiB` disk)** + `orca-xs` / `owl` / `mink` |
+| **Execution Mode** | Multi-round `--verify` self-repair, `--tools`, OpenAI gateway (`:7460`), GPU burst | **Sequential 1-pod-at-a-time** (`lead` → `reasoner` → `general` or direct Action pod) |
+| **Best For** | Multi-file coding, Python/Rust/SQL synthesis, HumanEval/MBPP tasks, IDE agent gateway | **Small decisions, simple Q&A, plain-English explanations, grammar/email edits, quick CLI/Git commands** |
+| **Not For** | Sub-100 MB RAM micro-devices | Heavy coding/SQL, long-context PDFs/logs (`max_length=320`), simultaneous multi-pod loading |
+
+**Rule of thumb:**
+- Use **`nioxs`** when you have `512 MB–2 GB+` RAM or need **code generation, `--verify` self-repair, or the `:7460` API server**.
+- Use **`nioxxs`** when you need **strict `< 80 MB` Peak RSS** on tiny edge hardware for **everyday Q&A, small decisions, writing cleanup, and quick shell/ops help**:
+  ```bash
+  nioxxs orca-xxs "Should I use SQLite or PostgreSQL for a small local app? Give pros and cons."
+  nioxxs orca-xxs "How do I find all .log files larger than 50MB in /var/log?"
+  ```
+
+---
+
 ## 🐍 Viper: The Tactical Terminal Striker (100M MicroLM)
 
 Viper is a locked **100,000,000 parameter** reflex model trained on a curated terminal & DevOps curriculum across POSIX Shell and Windows PowerShell.
