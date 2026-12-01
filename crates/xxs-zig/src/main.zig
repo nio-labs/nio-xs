@@ -815,6 +815,11 @@ pub fn main() !void {
             return;
         }
 
+        for (KNOWN_XXS_PODS) |known_pod| {
+            const kp_path = try resolveXxsPodPath(allocator, models_dir, known_pod);
+            allocator.free(kp_path);
+        }
+
         const lead_path = try resolveXxsPodPath(allocator, models_dir, "lead");
         defer allocator.free(lead_path);
         if (fileExists(lead_path)) {

@@ -4285,10 +4285,16 @@ async fn run_orca_xs_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
     let mut lead_path = orca_xs::pod_gguf_path(&orca_dir, "lead");
     let has_tok = models_dir.join("orca-xs-tokenizer.json").is_file()
         || orca_dir.join("orca-xs-tokenizer.json").is_file();
-    if !has_tok || !lead_path.is_file() {
-        eprintln!("\x1b[1;36m[Orca XS]\x1b[0m Auto-pulling missing Orca XS Lead & tokenizer...");
-        let _ = nioxs_artifacts::ensure_model_ready("orca-xs-lead", None)
-            .map_err(|e| anyhow::anyhow!("{e}"))?;
+    for entry in nioxs_artifacts::default_manifest() {
+        if entry.model_id.starts_with("orca-xs")
+            && !models_dir.join(&entry.filename).is_file()
+            && !orca_dir.join(&entry.filename).is_file()
+        {
+            eprintln!("\x1b[1;36m[Orca XS]\x1b[0m Auto-pulling {}...", entry.model_id);
+            let _ = nioxs_artifacts::ensure_model_ready(&entry.model_id, None);
+        }
+    }
+    if !lead_path.is_file() {
         let refreshed_dir = orca_xs::resolve_orca_xs_dir(&models_dir);
         lead_path = orca_xs::pod_gguf_path(&refreshed_dir, "lead");
     }
