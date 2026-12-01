@@ -137,6 +137,18 @@ fn fileExists(path: []const u8) bool {
 }
 
 const KNOWN_XXS_PODS = [_][]const u8{
+    "pod-0",
+    "pod-1",
+    "pod-2",
+    "pod-3",
+    "pod-4",
+    "pod-5",
+    "reasoner",
+    "algo-reasoner",
+    "repair-reasoner",
+    "test-reasoner",
+    "architect",
+    "security-reasoner",
     "code-qa",
     "code-fix",
     "cli-devops",
@@ -202,6 +214,25 @@ fn extractRoutePod(text: []const u8) ?[]const u8 {
     return null;
 }
 
+fn systemPromptForModel(model_path: []const u8) []const u8 {
+    if (std.mem.indexOf(u8, model_path, "orca-xxs-lead") != null) {
+        return "You are Orca XXS Lead. Reply with ONLY the single best pod id from: pod-0 (Python/Go/Java/general backend), pod-1 (Rust/C/C++/Zig/systems), pod-2 (TypeScript/JS/React/Web/API), pod-3 (SQL/data/regex), pod-4 (Bash/Linux/Docker/Kubernetes/Git), pod-5 (Docs/summary/plain explanations), algo-reasoner (algorithms/math/recursion), repair-reasoner (fix bugs/errors), test-reasoner (unit tests), architect (system design/infra debug), security-reasoner (security).";
+    }
+    if (std.mem.indexOf(u8, model_path, "pod-0") != null) return "You are Orca XXS (Backend & General Code). Write clean, accurate Python, Go, Java, and algorithm code.";
+    if (std.mem.indexOf(u8, model_path, "pod-1") != null) return "You are Orca XXS (Systems & Native). Write clean, safe Rust, C, C++, Zig, and concurrency code.";
+    if (std.mem.indexOf(u8, model_path, "pod-2") != null) return "You are Orca XXS (Web & APIs). Write clean TypeScript, JavaScript, REST/GraphQL, and JSON code.";
+    if (std.mem.indexOf(u8, model_path, "pod-3") != null or std.mem.indexOf(u8, model_path, "sql-data") != null) return "You are Orca XXS (SQL & Data). Write accurate SQL queries, fix SQL issues, and handle JSON/CSV/regex cleanly.";
+    if (std.mem.indexOf(u8, model_path, "pod-4") != null) return "You are Orca XXS (CLI & DevOps). Give exact bash commands, Linux/Docker/Kubernetes debugging steps, and Git fixes.";
+    if (std.mem.indexOf(u8, model_path, "pod-5") != null) return "You are Orca XXS (Docs & Explain). Explain technical concepts clearly in plain English or crisp bullet points.";
+    if (std.mem.indexOf(u8, model_path, "algo-reasoner") != null) return "You are Orca XXS Algo Reasoner. Verify base cases and edge cases in <think>...</think>, then output correct code.";
+    if (std.mem.indexOf(u8, model_path, "repair-reasoner") != null) return "You are Orca XXS Repair Reasoner. Diagnose the exact bug in <think>...</think> and output the fixed code cleanly.";
+    if (std.mem.indexOf(u8, model_path, "test-reasoner") != null) return "You are Orca XXS Test Reasoner. Reason about boundary cases in <think>...</think> and write concise unit tests.";
+    if (std.mem.indexOf(u8, model_path, "architect") != null) return "You are Orca XXS Architect. Analyze root causes in <think>...</think> and give ordered debugging/design steps.";
+    if (std.mem.indexOf(u8, model_path, "security-reasoner") != null) return "You are Orca XXS Security Reasoner. Audit hazards in <think>...</think> and output the hardened fix.";
+    if (std.mem.indexOf(u8, model_path, "reasoner") != null) return "You are Orca XXS Reasoner. Think step-by-step in concise <think>...</think> bullets before giving the final answer.";
+    return "You are Orca XXS, a concise, helpful assistant developed by Nio Labs.";
+}
+
 fn runInference(
     allocator: std.mem.Allocator,
     model_path: []const u8,
@@ -218,10 +249,11 @@ fn runInference(
     var tok = try bpe.BpeTokenizer.init(allocator, gf.tokens, gf.token_types, gf.merges);
     defer tok.deinit();
 
+    const sys_prompt = systemPromptForModel(model_path);
     const formatted = try std.fmt.allocPrint(
         allocator,
-        "<|im_start|>system\nYou are Orca XXS (70.8M), a concise, helpful assistant developed by Nio Labs.<|im_end|>\n<|im_start|>user\n{s}<|im_end|>\n<|im_start|>assistant\n",
-        .{user_prompt},
+        "<|im_start|>system\n{s}<|im_end|>\n<|im_start|>user\n{s}<|im_end|>\n<|im_start|>assistant\n",
+        .{ sys_prompt, user_prompt },
     );
     defer allocator.free(formatted);
 
@@ -420,6 +452,7 @@ fn runInference(
                 backtick_run += 1;
                 if (backtick_run == 3) {
                     fence_count += 1;
+                    backtick_run = 0;
                 }
             } else {
                 backtick_run = 0;
@@ -502,6 +535,119 @@ fn ensureModelFile(allocator: std.mem.Allocator, models_dir: []const u8, filenam
     return dest_path;
 }
 
+fn resolveXxsPodPath(allocator: std.mem.Allocator, models_dir: []const u8, pod: []const u8) ![]u8 {
+    const q4_name = try std.fmt.allocPrint(allocator, "orca-xxs-{s}-80m-q4_k_m.gguf", .{pod});
+    defer allocator.free(q4_name);
+    const q4_path = try std.fs.path.join(allocator, &.{ models_dir, q4_name });
+    if (fileExists(q4_path)) return q4_path;
+    allocator.free(q4_path);
+
+    const q8_name = try std.fmt.allocPrint(allocator, "orca-xxs-{s}-70m-q8_0.gguf", .{pod});
+    defer allocator.free(q8_name);
+    return try ensureModelFile(allocator, models_dir, q8_name);
+}
+
+fn extractPythonCode(text: []const u8) ?[]const u8 {
+    if (std.mem.indexOf(u8, text, "```python")) |start| {
+        const after = text[start + 9 ..];
+        const body_start = if (std.mem.indexOfScalar(u8, after, '\n')) |nl| after[nl + 1 ..] else after;
+        if (std.mem.indexOf(u8, body_start, "```")) |end| {
+            const trimmed = std.mem.trim(u8, body_start[0..end], " \t\r\n");
+            if (trimmed.len > 0) return trimmed;
+        }
+    }
+    if (std.mem.indexOf(u8, text, "```")) |start| {
+        const after = text[start + 3 ..];
+        const body_start = if (std.mem.indexOfScalar(u8, after, '\n')) |nl| after[nl + 1 ..] else after;
+        if (std.mem.indexOf(u8, body_start, "```")) |end| {
+            const trimmed = std.mem.trim(u8, body_start[0..end], " \t\r\n");
+            if (trimmed.len > 0) return trimmed;
+        }
+    }
+    if (std.mem.indexOf(u8, text, "def ") != null) {
+        return std.mem.trim(u8, text, " \t\r\n");
+    }
+    return null;
+}
+
+fn verifyPythonCode(allocator: std.mem.Allocator, code: []const u8) !?[]u8 {
+    const py_bin = if (@import("builtin").os.tag == .windows) "python" else "python3";
+    var child = std.process.Child.init(&.{ py_bin, "-c", code }, allocator);
+    child.stdout_behavior = .Ignore;
+    child.stderr_behavior = .Pipe;
+    try child.spawn();
+    const stderr_bytes = try child.stderr.?.readToEndAlloc(allocator, 8192);
+    errdefer allocator.free(stderr_bytes);
+    const term = try child.wait();
+    switch (term) {
+        .Exited => |code_exit| {
+            if (code_exit == 0) {
+                allocator.free(stderr_bytes);
+                return null;
+            }
+        },
+        else => {},
+    }
+    const trimmed = std.mem.trim(u8, stderr_bytes, " \t\r\n");
+    if (trimmed.len == 0) {
+        allocator.free(stderr_bytes);
+        return try allocator.dupe(u8, "python verification failed");
+    }
+    const duped = try allocator.dupe(u8, trimmed);
+    allocator.free(stderr_bytes);
+    return duped;
+}
+
+fn runWithVerify(
+    allocator: std.mem.Allocator,
+    models_dir: []const u8,
+    pod_path: []const u8,
+    user_prompt: []const u8,
+    max_tokens: usize,
+    temp: f32,
+    repeat_penalty: f32,
+    retries: usize,
+) !void {
+    const stdout = std.io.getStdOut().writer();
+    if (retries == 0) {
+        _ = try runInference(allocator, pod_path, user_prompt, max_tokens, temp, repeat_penalty, false);
+        return;
+    }
+
+    var draft = (try runInference(allocator, pod_path, user_prompt, max_tokens, temp, repeat_penalty, true)).?;
+    var round: usize = 0;
+    const repair_path = try resolveXxsPodPath(allocator, models_dir, "repair-reasoner");
+    defer allocator.free(repair_path);
+    const active_repair = if (fileExists(repair_path)) repair_path else pod_path;
+
+    while (round < retries) : (round += 1) {
+        const code = extractPythonCode(draft) orelse break;
+        const err_opt = try verifyPythonCode(allocator, code);
+        if (err_opt == null) {
+            std.debug.print("[orca-xxs verify] passed (round {d})\n", .{round + 1});
+            break;
+        }
+        const err_msg = err_opt.?;
+        defer allocator.free(err_msg);
+        std.debug.print("[orca-xxs verify] round {d}/{d} failed -> repairing...\n", .{ round + 1, retries });
+
+        const repair_prompt = try std.fmt.allocPrint(
+            allocator,
+            "Original task: {s}\n\nFix this Python bug:\n{s}\n\nError:\n{s}",
+            .{ user_prompt, code, err_msg },
+        );
+        defer allocator.free(repair_prompt);
+        const repair_temp = @min(@as(f32, 0.55), temp + @as(f32, @floatFromInt(round + 1)) * 0.1);
+        const next_draft = (try runInference(allocator, active_repair, repair_prompt, max_tokens, repair_temp, repeat_penalty, true)).?;
+        allocator.free(draft);
+        draft = next_draft;
+    }
+
+    try stdout.writeAll(draft);
+    try stdout.writeByte('\n');
+    allocator.free(draft);
+}
+
 pub fn main() !void {
     var gpa = std.heap.GeneralPurposeAllocator(.{}){};
     defer _ = gpa.deinit();
@@ -519,6 +665,8 @@ pub fn main() !void {
     var subcmd: ?[]const u8 = null;
     var explicit_pod: ?[]const u8 = null;
     var use_scout = false;
+    var use_verify = false;
+    var max_retries: usize = 4;
     var max_tokens: usize = 256;
     var explicit_temp: ?f32 = null;
     var prompt_parts = std.ArrayList([]const u8).init(allocator);
@@ -552,6 +700,12 @@ pub fn main() !void {
             explicit_pod = args[ai];
         } else if (std.mem.eql(u8, a, "--scout")) {
             use_scout = true;
+        } else if (std.mem.eql(u8, a, "--verify")) {
+            use_verify = true;
+        } else if (std.mem.eql(u8, a, "--retries") and ai + 1 < args.len) {
+            ai += 1;
+            max_retries = try std.fmt.parseInt(usize, args[ai], 10);
+            use_verify = true;
         } else if ((std.mem.eql(u8, a, "-n") or std.mem.eql(u8, a, "--max-tokens")) and ai + 1 < args.len) {
             ai += 1;
             max_tokens = try std.fmt.parseInt(usize, args[ai], 10);
@@ -581,47 +735,45 @@ pub fn main() !void {
     const temp: f32 = explicit_temp orelse (if (is_orca_xxs) @as(f32, 0.1) else @as(f32, 0.35));
     const repeat_penalty: f32 = if (is_orca_xxs) 1.18 else 1.15;
 
+    const active_retries: usize = if (use_verify) max_retries else 0;
+
     if (explicit_model) |m| {
-        _ = try runInference(allocator, m, user_prompt, max_tokens, temp, repeat_penalty, false);
+        try runWithVerify(allocator, models_dir, m, user_prompt, max_tokens, temp, repeat_penalty, active_retries);
         return;
     }
 
     const sc = subcmd.?;
     if (is_orca_xxs) {
         if (explicit_pod) |pod| {
-            const pod_name = try std.fmt.allocPrint(allocator, "orca-xxs-{s}-70m-q8_0.gguf", .{pod});
-            defer allocator.free(pod_name);
-            const pod_path = try ensureModelFile(allocator, models_dir, pod_name);
+            const pod_path = try resolveXxsPodPath(allocator, models_dir, pod);
             defer allocator.free(pod_path);
             if (fileExists(pod_path)) {
-                _ = try runInference(allocator, pod_path, user_prompt, max_tokens, temp, repeat_penalty, false);
+                try runWithVerify(allocator, models_dir, pod_path, user_prompt, max_tokens, temp, repeat_penalty, active_retries);
                 return;
             }
             const base_path = try ensureModelFile(allocator, models_dir, "orca-xxs-70m-q8_0.gguf");
             defer allocator.free(base_path);
-            _ = try runInference(allocator, base_path, user_prompt, max_tokens, temp, repeat_penalty, false);
+            try runWithVerify(allocator, models_dir, base_path, user_prompt, max_tokens, temp, repeat_penalty, active_retries);
             return;
         }
 
-        const lead_path = try ensureModelFile(allocator, models_dir, "orca-xxs-lead-70m-q8_0.gguf");
+        const lead_path = try resolveXxsPodPath(allocator, models_dir, "lead");
         defer allocator.free(lead_path);
         if (fileExists(lead_path)) {
             const lead_out = (try runInference(allocator, lead_path, user_prompt, 64, 0.0, repeat_penalty, true)).?;
             defer allocator.free(lead_out);
 
             if (extractRoutePod(lead_out)) |pod| {
-                const pod_name = try std.fmt.allocPrint(allocator, "orca-xxs-{s}-70m-q8_0.gguf", .{pod});
-                defer allocator.free(pod_name);
-                const pod_path = try ensureModelFile(allocator, models_dir, pod_name);
+                const pod_path = try resolveXxsPodPath(allocator, models_dir, pod);
                 defer allocator.free(pod_path);
                 if (fileExists(pod_path)) {
                     std.debug.print("[orca-xxs] routed -> {s}\n", .{pod});
-                    _ = try runInference(allocator, pod_path, user_prompt, max_tokens, temp, repeat_penalty, false);
+                    try runWithVerify(allocator, models_dir, pod_path, user_prompt, max_tokens, temp, repeat_penalty, active_retries);
                 } else {
                     const base_path = try ensureModelFile(allocator, models_dir, "orca-xxs-70m-q8_0.gguf");
                     defer allocator.free(base_path);
                     std.debug.print("[orca-xxs] routed -> {s} (pod not installed; using orca-xxs-70m-q8_0.gguf)\n", .{pod});
-                    _ = try runInference(allocator, base_path, user_prompt, max_tokens, temp, repeat_penalty, false);
+                    try runWithVerify(allocator, models_dir, base_path, user_prompt, max_tokens, temp, repeat_penalty, active_retries);
                 }
             } else {
                 const stdout = std.io.getStdOut().writer();
@@ -633,7 +785,7 @@ pub fn main() !void {
 
         const base_path = try ensureModelFile(allocator, models_dir, "orca-xxs-70m-q8_0.gguf");
         defer allocator.free(base_path);
-        _ = try runInference(allocator, base_path, user_prompt, max_tokens, temp, repeat_penalty, false);
+        try runWithVerify(allocator, models_dir, base_path, user_prompt, max_tokens, temp, repeat_penalty, active_retries);
         return;
     }
 
