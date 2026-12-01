@@ -4356,10 +4356,13 @@ async fn run_orca_xs_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
     };
 
     // 2. Lead Router Pod (135M)
+    if asks_identity {
+        println!("\x1b[1;36m[Orca XS]\x1b[0m Identity -> direct");
+        println!("I am Orca XS (135M sequential micro-pod fleet), created by Nio Labs.");
+        return Ok(());
+    }
     let chosen_pod = if let Some(p) = forced_pod {
         orca_xs::parse_lead_route(&p).to_string()
-    } else if asks_identity {
-        "docs-summary".to_string()
     } else {
         let route_raw = run_orca_xs_one(
             &lead_path,
