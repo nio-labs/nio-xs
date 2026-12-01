@@ -447,6 +447,61 @@ fn runInference(
     return null;
 }
 
+fn getModelsDir(allocator: std.mem.Allocator) ![]u8 {
+    const home = std.process.getEnvVarOwned(allocator, "HOME") catch
+        (std.process.getEnvVarOwned(allocator, "USERPROFILE") catch
+            try allocator.dupe(u8, "."));
+    defer allocator.free(home);
+    const models_dir = try std.fs.path.join(allocator, &.{ home, ".nioxs", "models" });
+    std.fs.cwd().makePath(models_dir) catch {};
+    return models_dir;
+}
+
+fn downloadFileCurl(allocator: std.mem.Allocator, url: []const u8, dest_path: []const u8) bool {
+    const tmp_path = std.fmt.allocPrint(allocator, "{s}.part", .{dest_path}) catch return false;
+    defer allocator.free(tmp_path);
+    const curl_bin = if (@import("builtin").os.tag == .windows) "curl.exe" else "curl";
+    var child = std.process.Child.init(&.{ curl_bin, "-fsSL", "-o", tmp_path, url }, allocator);
+    child.stdout_behavior = .Ignore;
+    child.stderr_behavior = .Ignore;
+    const term = child.spawnAndWait() catch return false;
+    switch (term) {
+        .Exited => |code| {
+            if (code == 0) {
+                std.fs.cwd().rename(tmp_path, dest_path) catch return false;
+                return true;
+            }
+        },
+        else => {},
+    }
+    std.fs.cwd().deleteFile(tmp_path) catch {};
+    return false;
+}
+
+fn ensureModelFile(allocator: std.mem.Allocator, models_dir: []const u8, filename: []const u8) ![]u8 {
+    const dest_path = try std.fs.path.join(allocator, &.{ models_dir, filename });
+    if (fileExists(dest_path)) return dest_path;
+
+    std.debug.print("[nioxxs] auto-pulling {s}...\n", .{filename});
+    const tags: []const []const u8 = if (std.mem.startsWith(u8, filename, "orca-xxs-"))
+        &.{ "v0.9.1", "v0.9.0" }
+    else
+        &.{ "v0.9.1", "v0.7.0", "v0.6.0" };
+
+    for (tags) |tag| {
+        const url = try std.fmt.allocPrint(
+            allocator,
+            "https://github.com/nio-labs/nio-xs-models/releases/download/{s}/{s}",
+            .{ tag, filename },
+        );
+        defer allocator.free(url);
+        if (downloadFileCurl(allocator, url, dest_path)) {
+            return dest_path;
+        }
+    }
+    return dest_path;
+}
+
 pub fn main() !void {
     var gpa = std.heap.GeneralPurposeAllocator(.{}){};
     defer _ = gpa.deinit();
@@ -520,7 +575,8 @@ pub fn main() !void {
         return;
     }
 
-    const home = std.posix.getenv("HOME") orelse "/home/mn";
+    const models_dir = try getModelsDir(allocator);
+    defer allocator.free(models_dir);
     const is_orca_xxs = if (subcmd) |sc| std.mem.eql(u8, sc, "orca-xxs") else false;
     const temp: f32 = explicit_temp orelse (if (is_orca_xxs) @as(f32, 0.1) else @as(f32, 0.35));
     const repeat_penalty: f32 = if (is_orca_xxs) 1.18 else 1.15;
@@ -532,30 +588,38 @@ pub fn main() !void {
 
     const sc = subcmd.?;
     if (is_orca_xxs) {
-        const base_path = try std.fmt.allocPrint(allocator, "{s}/.nioxs/models/orca-xxs-70m-q8_0.gguf", .{home});
-        defer allocator.free(base_path);
-
         if (explicit_pod) |pod| {
-            const pod_path = try std.fmt.allocPrint(allocator, "{s}/.nioxs/models/orca-xxs-{s}-70m-q8_0.gguf", .{ home, pod });
+            const pod_name = try std.fmt.allocPrint(allocator, "orca-xxs-{s}-70m-q8_0.gguf", .{pod});
+            defer allocator.free(pod_name);
+            const pod_path = try ensureModelFile(allocator, models_dir, pod_name);
             defer allocator.free(pod_path);
-            const chosen = if (fileExists(pod_path)) pod_path else base_path;
-            _ = try runInference(allocator, chosen, user_prompt, max_tokens, temp, repeat_penalty, false);
+            if (fileExists(pod_path)) {
+                _ = try runInference(allocator, pod_path, user_prompt, max_tokens, temp, repeat_penalty, false);
+                return;
+            }
+            const base_path = try ensureModelFile(allocator, models_dir, "orca-xxs-70m-q8_0.gguf");
+            defer allocator.free(base_path);
+            _ = try runInference(allocator, base_path, user_prompt, max_tokens, temp, repeat_penalty, false);
             return;
         }
 
-        const lead_path = try std.fmt.allocPrint(allocator, "{s}/.nioxs/models/orca-xxs-lead-70m-q8_0.gguf", .{home});
+        const lead_path = try ensureModelFile(allocator, models_dir, "orca-xxs-lead-70m-q8_0.gguf");
         defer allocator.free(lead_path);
         if (fileExists(lead_path)) {
             const lead_out = (try runInference(allocator, lead_path, user_prompt, 64, 0.0, repeat_penalty, true)).?;
             defer allocator.free(lead_out);
 
             if (extractRoutePod(lead_out)) |pod| {
-                const pod_path = try std.fmt.allocPrint(allocator, "{s}/.nioxs/models/orca-xxs-{s}-70m-q8_0.gguf", .{ home, pod });
+                const pod_name = try std.fmt.allocPrint(allocator, "orca-xxs-{s}-70m-q8_0.gguf", .{pod});
+                defer allocator.free(pod_name);
+                const pod_path = try ensureModelFile(allocator, models_dir, pod_name);
                 defer allocator.free(pod_path);
                 if (fileExists(pod_path)) {
                     std.debug.print("[orca-xxs] routed -> {s}\n", .{pod});
                     _ = try runInference(allocator, pod_path, user_prompt, max_tokens, temp, repeat_penalty, false);
                 } else {
+                    const base_path = try ensureModelFile(allocator, models_dir, "orca-xxs-70m-q8_0.gguf");
+                    defer allocator.free(base_path);
                     std.debug.print("[orca-xxs] routed -> {s} (pod not installed; using orca-xxs-70m-q8_0.gguf)\n", .{pod});
                     _ = try runInference(allocator, base_path, user_prompt, max_tokens, temp, repeat_penalty, false);
                 }
@@ -567,29 +631,37 @@ pub fn main() !void {
             return;
         }
 
+        const base_path = try ensureModelFile(allocator, models_dir, "orca-xxs-70m-q8_0.gguf");
+        defer allocator.free(base_path);
         _ = try runInference(allocator, base_path, user_prompt, max_tokens, temp, repeat_penalty, false);
         return;
     }
 
     if (std.mem.eql(u8, sc, "orca-xs")) {
-        const fallback_path = try std.fmt.allocPrint(allocator, "{s}/.nioxs/models/orca-xs-coding-expertise-135m-q4_k_m.gguf", .{home});
-        defer allocator.free(fallback_path);
-
         if (explicit_pod) |pod| {
-            const pod_path = try std.fmt.allocPrint(allocator, "{s}/.nioxs/models/orca-xs-{s}-135m-q4_k_m.gguf", .{ home, pod });
+            const pod_name = try std.fmt.allocPrint(allocator, "orca-xs-{s}-135m-q4_k_m.gguf", .{pod});
+            defer allocator.free(pod_name);
+            const pod_path = try ensureModelFile(allocator, models_dir, pod_name);
             defer allocator.free(pod_path);
-            const chosen = if (fileExists(pod_path)) pod_path else fallback_path;
-            _ = try runInference(allocator, chosen, user_prompt, max_tokens, temp, repeat_penalty, false);
+            if (fileExists(pod_path)) {
+                _ = try runInference(allocator, pod_path, user_prompt, max_tokens, temp, repeat_penalty, false);
+                return;
+            }
+            const fallback_path = try ensureModelFile(allocator, models_dir, "orca-xs-coding-expertise-135m-q4_k_m.gguf");
+            defer allocator.free(fallback_path);
+            _ = try runInference(allocator, fallback_path, user_prompt, max_tokens, temp, repeat_penalty, false);
             return;
         }
 
-        const xs_lead_path = try std.fmt.allocPrint(allocator, "{s}/.nioxs/models/orca-xs-lead-135m-q4_k_m.gguf", .{home});
+        const xs_lead_path = try ensureModelFile(allocator, models_dir, "orca-xs-lead-135m-q4_k_m.gguf");
         defer allocator.free(xs_lead_path);
         if (fileExists(xs_lead_path)) {
             const lead_out = (try runInference(allocator, xs_lead_path, user_prompt, 32, 0.0, repeat_penalty, true)).?;
             defer allocator.free(lead_out);
             const routed = extractRoutePod(lead_out) orelse "coding-expertise";
-            const pod_path = try std.fmt.allocPrint(allocator, "{s}/.nioxs/models/orca-xs-{s}-135m-q4_k_m.gguf", .{ home, routed });
+            const pod_name = try std.fmt.allocPrint(allocator, "orca-xs-{s}-135m-q4_k_m.gguf", .{routed});
+            defer allocator.free(pod_name);
+            const pod_path = try ensureModelFile(allocator, models_dir, pod_name);
             defer allocator.free(pod_path);
             if (fileExists(pod_path)) {
                 std.debug.print("[orca-xs] routed -> {s}\n", .{routed});
@@ -597,14 +669,19 @@ pub fn main() !void {
                 return;
             }
         }
+        const fallback_path = try ensureModelFile(allocator, models_dir, "orca-xs-coding-expertise-135m-q4_k_m.gguf");
+        defer allocator.free(fallback_path);
         _ = try runInference(allocator, fallback_path, user_prompt, max_tokens, temp, repeat_penalty, false);
         return;
     }
 
-    const model_path = if (std.mem.eql(u8, sc, "owl") or std.mem.eql(u8, sc, "owl-xs"))
-        try std.fmt.allocPrint(allocator, "{s}/.nioxs/models/owl-xs-135m-q4_k_m.gguf", .{home})
+    const model_name = if (std.mem.eql(u8, sc, "owl") or std.mem.eql(u8, sc, "owl-xs"))
+        "owl-xs-135m-q4_k_m.gguf"
+    else if (use_scout)
+        "mink-xs-scout-135m-q4_k_m.gguf"
     else
-        try std.fmt.allocPrint(allocator, "{s}/.nioxs/models/{s}", .{ home, if (use_scout) "mink-xs-scout-135m-q4_k_m.gguf" else "mink-xs-builder-135m-q4_k_m.gguf" });
+        "mink-xs-builder-135m-q4_k_m.gguf";
+    const model_path = try ensureModelFile(allocator, models_dir, model_name);
     defer allocator.free(model_path);
 
     _ = try runInference(allocator, model_path, user_prompt, max_tokens, temp, repeat_penalty, false);

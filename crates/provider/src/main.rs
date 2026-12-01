@@ -1048,7 +1048,7 @@ Environment: NIOXS_LISTEN (127.0.0.1:7460), NIOXS_DEVICE (auto|cpu|gpu), NIOXS_D
                 "orca-nano" => (vec!["orca-nano"], None),
                 "orca-omni" => (vec!["orca-nano", "orca-mini"], None),
                 "orca-s" => (vec!["orca-nano", "orca-xs-lead"], None),
-                "orca-xs" => (vec!["orca-xs-"], None),
+                "orca-xs" => (vec!["orca-xs"], None),
                 "mink-xs" | "meerkat-xs" => (vec!["mink-xs-"], None),
                 "owl-xs" => (vec!["owl-xs-135m", "orca-xs-tokenizer"], None),
                 "owl" => (
@@ -4752,6 +4752,16 @@ async fn run_orca_xs_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
 
     let models_dir = nioxs_artifacts::resolve_models_dir();
     let orca_dir = orca_xs::resolve_orca_xs_dir(&models_dir);
+    let mut lead_path = orca_xs::pod_gguf_path(&orca_dir, "lead");
+    let has_tok = models_dir.join("orca-xs-tokenizer.json").is_file()
+        || orca_dir.join("orca-xs-tokenizer.json").is_file();
+    if !has_tok || !lead_path.is_file() {
+        eprintln!("\x1b[1;36m[Orca XS]\x1b[0m Auto-pulling missing Orca XS Lead & tokenizer...");
+        let _ = nioxs_artifacts::ensure_model_ready("orca-xs-lead", None)
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
+        let refreshed_dir = orca_xs::resolve_orca_xs_dir(&models_dir);
+        lead_path = orca_xs::pod_gguf_path(&refreshed_dir, "lead");
+    }
     let tokenizer_path = [
         models_dir.join("orca-xs-tokenizer.json"),
         orca_dir.join("orca-xs-tokenizer.json"),
@@ -4765,7 +4775,6 @@ async fn run_orca_xs_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
         )
     })?;
 
-    let lead_path = orca_xs::pod_gguf_path(&orca_dir, "lead");
     let scout_path = orca_xs::pod_gguf_path(&orca_dir, "web-scout");
     let guard_path = orca_xs::pod_gguf_path(&orca_dir, "guard");
     let reason_path = orca_xs::pod_gguf_path(&orca_dir, "reasoning-think");
@@ -4865,7 +4874,14 @@ async fn run_orca_xs_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
 
     // 3. Active Specialist Pod (135M, 1 pod at a time — buffered so final answer prints once)
     println!("\x1b[1;36m[Orca XS]\x1b[0m Step 3/4: Drafting via {chosen_pod}...");
-    let pod_path = orca_xs::pod_gguf_path(&orca_dir, &chosen_pod);
+    let mut pod_path = orca_xs::pod_gguf_path(&orca_dir, &chosen_pod);
+    if !pod_path.is_file() {
+        let pod_id = format!("orca-xs-{chosen_pod}");
+        eprintln!("\x1b[1;36m[Orca XS]\x1b[0m Auto-pulling missing pod '{chosen_pod}'...");
+        if let Ok(downloaded) = nioxs_artifacts::ensure_model_ready(&pod_id, None) {
+            pod_path = downloaded;
+        }
+    }
     let active_pod_path = if pod_path.is_file() {
         pod_path
     } else {
