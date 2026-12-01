@@ -1855,10 +1855,19 @@ Environment: NIOXS_LISTEN (127.0.0.1:7460), NIOXS_DEVICE (auto|cpu|gpu), NIOXS_D
             std::path::PathBuf::from(&home).join("nio-labs/nio-ideas/models/orca_nano_kaggle/orca_lite_models/orca_lite_lead_0_5b/tokenizer.json"),
             std::path::PathBuf::from(&home).join(".nioxs/models/orca/tokenizer.json"),
         ];
-        let tokenizer_path = tok_candidates
-            .into_iter()
-            .find(|p| p.is_file())
-            .ok_or_else(|| "Could not locate Orca tokenizer.json".to_string())?;
+        let mut tokenizer_path = tok_candidates.iter().find(|p| p.is_file()).cloned();
+        if tokenizer_path.is_none() {
+            let pull_tier = match tier.as_str() {
+                "nano" | "omni" | "s" => "nano",
+                _ => "mini",
+            };
+            let lead_id = format!("orca-{pull_tier}-lead");
+            eprintln!("\x1b[1;36m[Orca]\x1b[0m Auto-pulling {lead_id} & orca-tokenizer.json...");
+            let _ = nioxs_artifacts::ensure_model_ready(&lead_id, None);
+            tokenizer_path = tok_candidates.into_iter().find(|p| p.is_file());
+        }
+        let tokenizer_path =
+            tokenizer_path.ok_or_else(|| "Could not locate Orca tokenizer.json".to_string())?;
 
         let manifest_candidates = [
             std::env::var_os("ORCA_MANIFEST").map(std::path::PathBuf::from),
@@ -1991,11 +2000,28 @@ Environment: NIOXS_LISTEN (127.0.0.1:7460), NIOXS_DEVICE (auto|cpu|gpu), NIOXS_D
             }
         }
 
-        let model_path = names
+        let mut model_path = names
             .iter()
             .flat_map(|n| gguf_dirs.iter().map(move |d| d.join(n)))
-            .find(|p| p.is_file())
-            .ok_or_else(|| format!("Could not locate Orca ({tier}) GGUF (run 'nioxs pull {cmd_name}' or check models/gguf/)"))?;
+            .find(|p| p.is_file());
+        if model_path.is_none() {
+            let pull_tier = match tier.as_str() {
+                "nano" | "omni" | "s" => "nano",
+                _ => "mini",
+            };
+            let candidate_id = format!("orca-{pull_tier}-{kebab}");
+            eprintln!("\x1b[1;36m[Orca]\x1b[0m Auto-pulling {candidate_id}...");
+            if let Ok(p) = nioxs_artifacts::ensure_model_ready(&candidate_id, None) {
+                model_path = Some(p);
+            } else if let Ok(p) =
+                nioxs_artifacts::ensure_model_ready(&format!("orca-{pull_tier}-lead"), None)
+            {
+                model_path = Some(p);
+            }
+        }
+        let model_path = model_path.ok_or_else(|| {
+            format!("Could not locate Orca ({tier}) GGUF (run 'nioxs pull {cmd_name}' or check models/gguf/)")
+        })?;
 
         let resolved_tier = if tier == "omni" {
             "omni"
@@ -3345,6 +3371,40 @@ async fn run_meerkat_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
     }
 
     let models_dir = nioxs_artifacts::resolve_models_dir();
+    if opts.use_baby && opts.use_xs {
+        if !models_dir.join("mink-xs-scout-135m-q4_k_m.gguf").is_file()
+            && !models_dir
+                .join("mink-xs-builder-135m-q4_k_m.gguf")
+                .is_file()
+        {
+            eprintln!("\x1b[1;36m[Mink XS]\x1b[0m Auto-pulling missing Mink XS models...");
+            let _ = nioxs_artifacts::ensure_model_ready("mink-xs-scout", None);
+            let _ = nioxs_artifacts::ensure_model_ready("mink-xs-builder", None);
+        }
+    } else if opts.use_baby && !opts.use_xs {
+        if !models_dir.join("mink-s-reflex-0.5b-iq3_xxs.gguf").is_file()
+            && !models_dir
+                .join("tiny-meerkat-reflex-0.5b-iq3_xxs.gguf")
+                .is_file()
+            && !models_dir
+                .join("tiny-meerkat-reflex-0.5b-iq3_s.gguf")
+                .is_file()
+        {
+            eprintln!("\x1b[1;36m[Mink S]\x1b[0m Auto-pulling missing Mink S model...");
+            let _ = nioxs_artifacts::ensure_model_ready("mink-s-reflex", None);
+        }
+    } else if !models_dir.join("mink-scout-0.5b-q4_k_m.gguf").is_file()
+        && !models_dir.join("meerkat-scout-0.5b-q4_k_m.gguf").is_file()
+        && !models_dir.join("mink-builder-1.5b-q4_k_m.gguf").is_file()
+        && !models_dir
+            .join("meerkat-builder-1.5b-q4_k_m.gguf")
+            .is_file()
+    {
+        eprintln!("\x1b[1;36m[Mink]\x1b[0m Auto-pulling missing Mink models...");
+        let _ = nioxs_artifacts::ensure_model_ready("mink-scout", None);
+        let _ = nioxs_artifacts::ensure_model_ready("mink-builder", None);
+    }
+
     let (tokenizer_path, scout_path, builder_path) = if opts.use_baby {
         let orca_tok = [
             models_dir.join("orca-tokenizer.json"),
