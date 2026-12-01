@@ -117,6 +117,12 @@ irm https://raw.githubusercontent.com/nio-labs/nio-xs/main/install.ps1 | iex
   nioxxs orca-xxs "How do I find all .log files larger than 50MB in /var/log?"
   ```
 
+**Common `Orca XXS` (`nioxxs`) Use Cases:**
+- **Raspberry Pi Zero & `256–512 MB` IoT Boards:** Offline Linux/Git/Docker command helper (`ops-cli`) and troubleshooting checklists (`reasoner`) without OOM.
+- **Air-Gapped / Travel Laptops:** Fast everyday Q&A (`general`) and plain-English concept explanations (`explain-docs`) with zero internet.
+- **Tiny Containers & Sidecars:** `< 80 MB` Peak RSS helper (`~386 MiB` disk) for small decision pros/cons (`reasoner`), grammar/tone cleanup (`writing-edit`), and drafting short messages.
+- **Legacy Low-RAM Machines:** `~1.0–2.5s` CPU responses on hardware that cannot fit `0.5B`–`1.5B` models.
+
 ---
 
 ## 🐍 Viper: The Tactical Terminal Striker (100M MicroLM)
