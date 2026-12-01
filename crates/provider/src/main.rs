@@ -4286,15 +4286,7 @@ async fn run_orca_xs_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
     let mut lead_path = orca_xs::pod_gguf_path(&orca_dir, "lead");
     let has_tok = models_dir.join("orca-xs-tokenizer.json").is_file()
         || orca_dir.join("orca-xs-tokenizer.json").is_file();
-    for entry in nioxs_artifacts::default_manifest() {
-        if entry.model_id.starts_with("orca-xs")
-            && !models_dir.join(&entry.filename).is_file()
-            && !orca_dir.join(&entry.filename).is_file()
-        {
-            eprintln!("\x1b[1;36m[Orca XS]\x1b[0m Auto-pulling {}...", entry.model_id);
-            let _ = nioxs_artifacts::ensure_model_ready(&entry.model_id, None);
-        }
-    }
+    nioxs_artifacts::ensure_fleet_ready("Orca XS fleet", &["orca-xs"], Some(&orca_dir));
     if !lead_path.is_file() {
         let refreshed_dir = orca_xs::resolve_orca_xs_dir(&models_dir);
         lead_path = orca_xs::pod_gguf_path(&refreshed_dir, "lead");
@@ -4574,21 +4566,14 @@ async fn run_orca_xs_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn ensure_orca_fleet_ready(tier: &str, models_dir: &std::path::Path) {
-    let prefixes: &[&str] = match tier {
-        "nano" => &["orca-nano", "orca-tokenizer"],
-        "omni" => &["orca-nano", "orca-mini", "orca-tokenizer"],
-        "s" => &["orca-nano", "orca-xs-lead", "orca-xs-tokenizer", "orca-tokenizer"],
-        _ => &["orca-mini", "orca-tokenizer"],
+fn ensure_orca_fleet_ready(tier: &str, _models_dir: &std::path::Path) {
+    let (label, prefixes): (&str, &[&str]) = match tier {
+        "nano" => ("Orca Nano fleet", &["orca-nano", "orca-tokenizer"]),
+        "omni" => ("Orca Omni fleet", &["orca-nano", "orca-mini", "orca-tokenizer"]),
+        "s" => ("Orca S fleet", &["orca-nano", "orca-xs-lead", "orca-xs-tokenizer", "orca-tokenizer"]),
+        _ => ("Orca Mini fleet", &["orca-mini", "orca-tokenizer"]),
     };
-    for entry in nioxs_artifacts::default_manifest() {
-        if prefixes.iter().any(|p| entry.model_id.starts_with(p))
-            && !models_dir.join(&entry.filename).is_file()
-        {
-            eprintln!("\x1b[1;36m[Orca]\x1b[0m Auto-pulling {}...", entry.model_id);
-            let _ = nioxs_artifacts::ensure_model_ready(&entry.model_id, None);
-        }
-    }
+    nioxs_artifacts::ensure_fleet_ready(label, prefixes, None);
 }
 
 async fn run_orca_pack_cli(raw_args: Vec<String>) -> anyhow::Result<()> {

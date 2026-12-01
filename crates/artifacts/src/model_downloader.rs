@@ -830,6 +830,81 @@ impl ProgressListener for ConsoleProgress {
     }
 }
 
+struct FleetProgress<'a> {
+    fleet: &'a str,
+    idx: usize,
+    total: usize,
+    pod_id: &'a str,
+}
+
+impl<'a> ProgressListener for FleetProgress<'a> {
+    fn on_start(&self, _brand_name: &str, _total_bytes: u64) {}
+    fn on_chunk(&self, downloaded_bytes: u64, total_bytes: u64) {
+        let pct = if total_bytes > 0 {
+            (downloaded_bytes as f64 / total_bytes as f64 * 100.0) as u32
+        } else {
+            0
+        };
+        let d_mb = downloaded_bytes as f64 / (1024.0 * 1024.0);
+        let t_mb = total_bytes as f64 / (1024.0 * 1024.0);
+        print!(
+            "\r\x1b[2K[NioXS] 📦 Pulling {fleet} ({idx}/{total}: {pod}) [{pct:3}%] {d_mb:.1}/{t_mb:.1} MB",
+            fleet = self.fleet,
+            idx = self.idx,
+            total = self.total,
+            pod = self.pod_id,
+        );
+        let _ = std::io::stdout().flush();
+    }
+    fn on_verify(&self, _filename: &str) {}
+    fn on_complete(&self, _path: &Path) {}
+}
+
+/// Ensures all missing pods matching `prefixes` are downloaded with a single-line fleet progress bar.
+pub fn ensure_fleet_ready(fleet_name: &str, prefixes: &[&str], extra_dir: Option<&Path>) {
+    let dir = resolve_models_dir();
+    let missing: Vec<ModelArtifactEntry> = default_manifest()
+        .into_iter()
+        .filter(|e| {
+            prefixes.iter().any(|p| e.model_id.starts_with(p))
+                && !dir.join(&e.filename).is_file()
+                && !extra_dir.is_some_and(|ed| ed.join(&e.filename).is_file())
+        })
+        .collect();
+    if missing.is_empty() {
+        return;
+    }
+
+    let total = missing.len();
+    println!("[NioXS] 📦 Pulling {fleet_name} ({total} pods)...");
+    let Ok(client) = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(30))
+        .tcp_keepalive(Duration::from_secs(15))
+        .build()
+    else {
+        return;
+    };
+
+    for (i, entry) in missing.iter().enumerate() {
+        let listener = FleetProgress {
+            fleet: fleet_name,
+            idx: i + 1,
+            total,
+            pod_id: &entry.model_id,
+        };
+        let _ = if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            tokio::task::block_in_place(|| {
+                handle.block_on(download_and_verify_model(&client, entry, &dir, &listener))
+            })
+        } else if let Ok(rt) = tokio::runtime::Runtime::new() {
+            rt.block_on(download_and_verify_model(&client, entry, &dir, &listener))
+        } else {
+            return;
+        };
+    }
+    println!("\r\x1b[2K[NioXS] ✔ {fleet_name} ready ({total} pods verified).");
+}
+
 /// Verifies whether an existing file matches the expected SHA-256 checksum.
 pub fn verify_file_sha256(path: &Path, expected_sha256: &str) -> Result<bool, String> {
     if !path.exists() {
