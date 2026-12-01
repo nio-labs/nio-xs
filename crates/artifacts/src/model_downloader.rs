@@ -678,8 +678,8 @@ pub fn default_manifest() -> Vec<ModelArtifactEntry> {
         orca_xs_entry("orca-xs-lead", "Orca XS lead (135M)", "orca-xs-lead-135m-q4_k_m.gguf", "4808d5955f331e677ca2d0726ec52294a1f6d414d1dd0f6b9f6d6942f9c7d0fd", 105_454_016),
         orca_xs_entry("orca-xs-web-scout", "Orca XS web-scout (135M)", "orca-xs-web-scout-135m-q4_k_m.gguf", "7b92ac6f35173c93e9add042a1532bfae112d2c92c74b64efd06a86ae38bcc39", 105_454_016),
         orca_xs_entry("orca-xs-guard", "Orca XS guard (135M)", "orca-xs-guard-135m-q4_k_m.gguf", "92c0369dbdf80e6372de2cb05d27b3ed6261c98c29396b6c263ee60ee32b2d24", 105_454_016),
-        orca_xs_entry("orca-xs-reasoning-think", "Orca XS reasoning-think (135M)", "orca-xs-reasoning-think-135m-q4_k_m.gguf", "ad07e500776c9d27df73ff07ca1cd720ea4b864b45ac4dbb6ec747ddc8a92db1", 105_454_016),
-        orca_xs_entry("orca-xs-python", "Orca XS python (135M)", "orca-xs-python-135m-q4_k_m.gguf", "4e2fe3350ce50f87658de7bc1e0093b24c019d3c0067ee6f3c92bdefe40789e6", 105_454_016),
+        orca_xs_entry("orca-xs-reasoning-think", "Orca XS reasoning-think (135M)", "orca-xs-reasoning-think-135m-q4_k_m.gguf", "78bbe7e1dfedfb43e54ae920af69eab313466f38e4d0554fb2657285a222491b", 105_454_016),
+        orca_xs_entry("orca-xs-python", "Orca XS python (135M)", "orca-xs-python-135m-q4_k_m.gguf", "70c1c8ada833e58e8635a252c5d2e02728e7daa49e0989ca4eba9dfb2f82b9da", 105_454_016),
         orca_xs_entry("orca-xs-rust", "Orca XS rust (135M)", "orca-xs-rust-135m-q4_k_m.gguf", "9a556b039c61998389bb5c28d2a794a299e49005de7b7053b0662d8e58eb8c89", 105_454_016),
         orca_xs_entry("orca-xs-typescript", "Orca XS typescript (135M)", "orca-xs-typescript-135m-q4_k_m.gguf", "e223328db275b7140f52dd9e14f46de7804f07e415ecc2bcecde4d545ad7a97e", 105_454_016),
         orca_xs_entry("orca-xs-go", "Orca XS go (135M)", "orca-xs-go-135m-q4_k_m.gguf", "1bc75f490678b3c96ea156cfba311f240b0f71f149c9cb3034a9cd163a1ade29", 105_454_016),
@@ -885,6 +885,8 @@ pub fn ensure_fleet_ready(fleet_name: &str, prefixes: &[&str], extra_dir: Option
         return;
     };
 
+    let mut ok_count = 0usize;
+    let mut fail_count = 0usize;
     for (i, entry) in missing.iter().enumerate() {
         let listener = FleetProgress {
             fleet: fleet_name,
@@ -892,7 +894,7 @@ pub fn ensure_fleet_ready(fleet_name: &str, prefixes: &[&str], extra_dir: Option
             total,
             pod_id: &entry.model_id,
         };
-        let _ = if let Ok(handle) = tokio::runtime::Handle::try_current() {
+        let res = if let Ok(handle) = tokio::runtime::Handle::try_current() {
             tokio::task::block_in_place(|| {
                 handle.block_on(download_and_verify_model(&client, entry, &dir, &listener))
             })
@@ -901,8 +903,19 @@ pub fn ensure_fleet_ready(fleet_name: &str, prefixes: &[&str], extra_dir: Option
         } else {
             return;
         };
+        match res {
+            Ok(_) => ok_count += 1,
+            Err(e) => {
+                fail_count += 1;
+                eprintln!("\r\x1b[2K[NioXS] ⚠ Failed {}: {e}", entry.model_id);
+            }
+        }
     }
-    println!("\r\x1b[2K[NioXS] ✔ {fleet_name} ready ({total} pods verified).");
+    if fail_count == 0 {
+        println!("\r\x1b[2K[NioXS] ✔ {fleet_name} ready ({ok_count} pods verified).");
+    } else {
+        println!("\r\x1b[2K[NioXS] ⚠ {fleet_name}: {ok_count}/{total} pods ready, {fail_count} failed.");
+    }
 }
 
 /// Verifies whether an existing file matches the expected SHA-256 checksum.
