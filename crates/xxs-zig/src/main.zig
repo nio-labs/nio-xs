@@ -125,6 +125,7 @@ fn printUsage() void {
         \\Options:
         \\  -m, --model <path>  Explicit path to GGUF model
         \\  --pod <name>        Explicit pod name (orca-xxs / orca-xs)
+        \\  --web               Enable lightweight DuckDuckGo Web Scout snippet grounding
         \\  -n, --max-tokens N  Max tokens to generate (default: 256)
         \\  --temp <f>          Sampling temperature (default: 0.1 for orca-xxs, 0.35 otherwise)
         \\
@@ -488,6 +489,66 @@ fn downloadFileCurl(allocator: std.mem.Allocator, url: []const u8, dest_path: []
     return false;
 }
 
+fn fetchWebGrounding(allocator: std.mem.Allocator, query: []const u8) ?[]u8 {
+    const curl_bin = if (@import("builtin").os.tag == .windows) "curl.exe" else "curl";
+    const q_arg = std.fmt.allocPrint(allocator, "q={s}", .{query}) catch return null;
+    defer allocator.free(q_arg);
+
+    var child = std.process.Child.init(
+        &.{
+            curl_bin,
+            "-fsSL",
+            "--max-time",
+            "6",
+            "-G",
+            "--data-urlencode",
+            q_arg,
+            "--data",
+            "format=json&no_html=1&skip_disambig=1",
+            "https://api.duckduckgo.com/",
+        },
+        allocator,
+    );
+    child.stdout_behavior = .Pipe;
+    child.stderr_behavior = .Ignore;
+    child.spawn() catch return null;
+    const body = child.stdout.?.readToEndAlloc(allocator, 32768) catch return null;
+    defer allocator.free(body);
+    const term = child.wait() catch return null;
+    switch (term) {
+        .Exited => |code| if (code != 0) return null,
+        else => return null,
+    }
+
+    const parsed = std.json.parseFromSlice(std.json.Value, allocator, body, .{ .ignore_unknown_fields = true }) catch return null;
+    defer parsed.deinit();
+    if (parsed.value != .object) return null;
+
+    var raw_snip: ?[]const u8 = null;
+    if (parsed.value.object.get("AbstractText")) |abs| {
+        if (abs == .string and abs.string.len > 0) raw_snip = abs.string;
+    }
+    if (raw_snip == null) {
+        if (parsed.value.object.get("RelatedTopics")) |topics| {
+            if (topics == .array and topics.array.items.len > 0) {
+                const first = topics.array.items[0];
+                if (first == .object) {
+                    if (first.object.get("Text")) |txt| {
+                        if (txt == .string and txt.string.len > 0) raw_snip = txt.string;
+                    }
+                }
+            }
+        }
+    }
+    const snip = raw_snip orelse return null;
+    const trimmed = std.mem.trim(u8, snip, " \t\r\n");
+    if (trimmed.len == 0) return null;
+
+    const max_len: usize = 240;
+    const cut = if (trimmed.len > max_len) trimmed[0..max_len] else trimmed;
+    return allocator.dupe(u8, cut) catch null;
+}
+
 fn ensureModelFile(allocator: std.mem.Allocator, models_dir: []const u8, filename: []const u8) ![]u8 {
     const dest_path = try std.fs.path.join(allocator, &.{ models_dir, filename });
     if (fileExists(dest_path)) return dest_path;
@@ -642,6 +703,7 @@ pub fn main() !void {
     var subcmd: ?[]const u8 = null;
     var explicit_pod: ?[]const u8 = null;
     var use_scout = false;
+    var use_web = false;
     var use_verify = false;
     var max_retries: usize = 4;
     var max_tokens: usize = 256;
@@ -677,6 +739,8 @@ pub fn main() !void {
             explicit_pod = args[ai];
         } else if (std.mem.eql(u8, a, "--scout")) {
             use_scout = true;
+        } else if (std.mem.eql(u8, a, "--web")) {
+            use_web = true;
         } else if (std.mem.eql(u8, a, "--verify")) {
             use_verify = true;
         } else if (std.mem.eql(u8, a, "--retries") and ai + 1 < args.len) {
@@ -721,16 +785,33 @@ pub fn main() !void {
 
     const sc = subcmd.?;
     if (is_orca_xxs) {
+        var web_prompt_buf: ?[]u8 = null;
+        defer if (web_prompt_buf) |b| allocator.free(b);
+        if (use_web) {
+            if (fetchWebGrounding(allocator, user_prompt)) |web_ctx| {
+                defer allocator.free(web_ctx);
+                std.debug.print("[orca-xxs web scout] grounded ({d} bytes)\n", .{web_ctx.len});
+                web_prompt_buf = try std.fmt.allocPrint(
+                    allocator,
+                    "[Web Scout]\n{s}\n\nRequest: {s}",
+                    .{ web_ctx, user_prompt },
+                );
+            } else {
+                std.debug.print("[orca-xxs web scout] no snippet found; continuing offline\n", .{});
+            }
+        }
+        const effective_prompt = web_prompt_buf orelse user_prompt;
+
         if (explicit_pod) |pod| {
             const pod_path = try resolveXxsPodPath(allocator, models_dir, pod);
             defer allocator.free(pod_path);
             if (fileExists(pod_path)) {
-                _ = try runInference(allocator, pod_path, user_prompt, max_tokens, temp, repeat_penalty, false);
+                _ = try runInference(allocator, pod_path, effective_prompt, max_tokens, temp, repeat_penalty, false);
                 return;
             }
             const base_path = try ensureModelFile(allocator, models_dir, "orca-xxs-70m-q8_0.gguf");
             defer allocator.free(base_path);
-            _ = try runInference(allocator, base_path, user_prompt, max_tokens, temp, repeat_penalty, false);
+            _ = try runInference(allocator, base_path, effective_prompt, max_tokens, temp, repeat_penalty, false);
             return;
         }
 
@@ -746,7 +827,7 @@ pub fn main() !void {
                     defer allocator.free(reasoner_path);
                     if (fileExists(reasoner_path)) {
                         std.debug.print("[orca-xxs] routed -> reasoner -> general\n", .{});
-                        const plan = (try runInference(allocator, reasoner_path, user_prompt, max_tokens, temp, repeat_penalty, true)).?;
+                        const plan = (try runInference(allocator, reasoner_path, effective_prompt, max_tokens, temp, repeat_penalty, true)).?;
                         defer allocator.free(plan);
 
                         const general_path = try resolveXxsPodPath(allocator, models_dir, "general");
@@ -755,7 +836,7 @@ pub fn main() !void {
                             const handoff_prompt = try std.fmt.allocPrint(
                                 allocator,
                                 "Request: {s}\n\nPlan:\n{s}\n\nProvide a clear, concise final answer following the plan.",
-                                .{ user_prompt, plan },
+                                .{ effective_prompt, plan },
                             );
                             defer allocator.free(handoff_prompt);
                             _ = try runInference(allocator, general_path, handoff_prompt, max_tokens, temp, repeat_penalty, false);
@@ -772,12 +853,12 @@ pub fn main() !void {
                 defer allocator.free(pod_path);
                 if (fileExists(pod_path)) {
                     std.debug.print("[orca-xxs] routed -> {s}\n", .{pod});
-                    _ = try runInference(allocator, pod_path, user_prompt, max_tokens, temp, repeat_penalty, false);
+                    _ = try runInference(allocator, pod_path, effective_prompt, max_tokens, temp, repeat_penalty, false);
                 } else {
                     const base_path = try ensureModelFile(allocator, models_dir, "orca-xxs-70m-q8_0.gguf");
                     defer allocator.free(base_path);
                     std.debug.print("[orca-xxs] routed -> {s} (pod not installed; using orca-xxs-70m-q8_0.gguf)\n", .{pod});
-                    _ = try runInference(allocator, base_path, user_prompt, max_tokens, temp, repeat_penalty, false);
+                    _ = try runInference(allocator, base_path, effective_prompt, max_tokens, temp, repeat_penalty, false);
                 }
             } else {
                 const stdout = std.io.getStdOut().writer();
@@ -789,7 +870,7 @@ pub fn main() !void {
 
         const base_path = try ensureModelFile(allocator, models_dir, "orca-xxs-70m-q8_0.gguf");
         defer allocator.free(base_path);
-        _ = try runInference(allocator, base_path, user_prompt, max_tokens, temp, repeat_penalty, false);
+        _ = try runInference(allocator, base_path, effective_prompt, max_tokens, temp, repeat_penalty, false);
         return;
     }
 
