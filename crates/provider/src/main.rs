@@ -3377,15 +3377,7 @@ async fn run_meerkat_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
 
     let models_dir = nioxs_artifacts::resolve_models_dir();
     if opts.use_baby && opts.use_xs {
-        if !models_dir.join("mink-xs-scout-135m-q4_k_m.gguf").is_file()
-            && !models_dir
-                .join("mink-xs-builder-135m-q4_k_m.gguf")
-                .is_file()
-        {
-            eprintln!("\x1b[1;36m[Mink XS]\x1b[0m Auto-pulling missing Mink XS models...");
-            let _ = nioxs_artifacts::ensure_model_ready("mink-xs-scout", None);
-            let _ = nioxs_artifacts::ensure_model_ready("mink-xs-builder", None);
-        }
+        nioxs_artifacts::ensure_fleet_ready("Mink XS fleet", &["mink-xs-"], None);
     } else if opts.use_baby && !opts.use_xs {
         if !models_dir.join("mink-s-reflex-0.5b-iq3_xxs.gguf").is_file()
             && !models_dir
@@ -3398,16 +3390,10 @@ async fn run_meerkat_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
             eprintln!("\x1b[1;36m[Mink S]\x1b[0m Auto-pulling missing Mink S model...");
             let _ = nioxs_artifacts::ensure_model_ready("mink-s-reflex", None);
         }
-    } else if !models_dir.join("mink-scout-0.5b-q4_k_m.gguf").is_file()
-        && !models_dir.join("meerkat-scout-0.5b-q4_k_m.gguf").is_file()
-        && !models_dir.join("mink-builder-1.5b-q4_k_m.gguf").is_file()
-        && !models_dir
-            .join("meerkat-builder-1.5b-q4_k_m.gguf")
-            .is_file()
+    } else if !models_dir.join("meerkat-scout-0.5b-q4_k_m.gguf").is_file()
+        && !models_dir.join("meerkat-builder-1.5b-q4_k_m.gguf").is_file()
     {
-        eprintln!("\x1b[1;36m[Mink]\x1b[0m Auto-pulling missing Mink models...");
-        let _ = nioxs_artifacts::ensure_model_ready("mink-scout", None);
-        let _ = nioxs_artifacts::ensure_model_ready("mink-builder", None);
+        nioxs_artifacts::ensure_fleet_ready("Mink fleet", &["mink-scout", "mink-builder"], None);
     }
 
     let (tokenizer_path, scout_path, builder_path) = if opts.use_baby {
