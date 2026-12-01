@@ -733,22 +733,6 @@ pub async fn pull_lora_pack(target: &str) -> Result<()> {
                 "folio-romance",
             ],
         ),
-        "mink-xs" | "meerkat-xs" => (
-            "v0.6.5",
-            "wave1_loras",
-            "tiny-builder-135m",
-            &[
-                "rust-cargo",
-                "python-async",
-                "typescript-node",
-                "cpp-c",
-                "java-kotlin",
-                "csharp-dotnet",
-                "bash-linux",
-                "swift-ios",
-                "php-laravel",
-            ],
-        ),
         _ => return Ok(()),
     };
 
@@ -952,7 +936,7 @@ pub async fn run_owl_cli(is_xs: bool, args: Vec<String>) -> Result<()> {
             if verbose {
                 eprintln!("\x1b[1;36m[Owl Web Scout]\x1b[0m Searching web for: {prompt}");
             }
-            let web_out = crate::meerkat::execute_tool("web_search", &prompt).await;
+            let web_out = crate::mink::execute_tool("web_search", &prompt).await;
             if !web_out.trim().is_empty() && !web_out.starts_with("web_search error") {
                 atlas_retrieved = true;
                 web_block = format!("[Owl Web Scout — Live Search Results]\n{web_out}\n\n");
@@ -1019,7 +1003,7 @@ pub async fn run_owl_cli(is_xs: bool, args: Vec<String>) -> Result<()> {
                     "\x1b[1;36m[Owl Web Scout]\x1b[0m atlas-core passage did not answer -> searching web for: {prompt}"
                 );
             }
-            let web_out = crate::meerkat::execute_tool("web_search", &prompt).await;
+            let web_out = crate::mink::execute_tool("web_search", &prompt).await;
             if !web_out.trim().is_empty() && !web_out.starts_with("web_search error") {
                 let web_prompt = format!(
                     "<|im_start|>system\n{}<|im_end|>\n<|im_start|>user\n[Owl Web Scout — Live Search Results]\n{web_out}\n\n{prompt}<|im_end|>\n<|im_start|>assistant\n",

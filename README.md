@@ -225,7 +225,7 @@ nioxs orca-pack --verify "Implement a lock-free ring buffer in Python with tests
 
 ## 🦡 Mink: Self-Healing & Adaptive Coding Herd (`Mink XS`, `Mink S` & `Mink`)
 
-[**Nio Mink**](https://github.com/nio-labs/nio-mink) (`vMicroLM-Growth`) pairs a fast Scout, a coding Builder, a bounded **4-tool loop** (`web_search`, `web_fetch`, `read_file`, `run_python`), persistent `/teach` episodic memory (`~/.nioxs/meerkat_memory.jsonl`), and behavioral **Wave 1 LoRA hot-swapping**:
+[**Nio Mink**](https://github.com/nio-labs/nio-mink) (`vMicroLM-Growth`) pairs a fast Scout, a coding Builder, a bounded **4-tool loop** (`web_search`, `web_fetch`, `read_file`, `run_python`), persistent `/teach` episodic memory (`~/.nioxs/mink_memory.jsonl`), and behavioral **Wave 1 LoRA hot-swapping**:
 
 | Tier | Command | Architecture | Disk Size | HumanEval (`164`) | MBPP (`100`) | Peak RAM (`VmHWM`) |
 | :--- | :--- | :--- | :---: | :---: | :---: | :---: |

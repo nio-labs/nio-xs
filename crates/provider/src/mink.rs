@@ -1,10 +1,10 @@
-//! # Nio Meerkat (`vMicroLM-Growth`)
+//! # Nio Mink (`vMicroLM-Growth`)
 //!
 //! Self-healing, self-growing hybrid conversational + coding assistant:
-//! - `0.5B` Scout (`meerkat-scout-0.5b-q4_k_m.gguf`) for fast chat, memory recall & first pass
-//! - `1.5B` Builder (`meerkat-builder-1.5b-q4_k_m.gguf`) for dual-mode direct + bounded `<think>` healing & 4-tool loop
-//! - SimSimi-inspired instant `/teach` & healed memory (`~/.nioxs/meerkat_memory.jsonl`)
-//! - Verified replay buffer (`~/.nioxs/meerkat_replay.jsonl`) for sleep-cycle LoRA growth
+//! - `0.5B` Scout (`mink-scout-0.5b-q4_k_m.gguf`) for fast chat, memory recall & first pass
+//! - `1.5B` Builder (`mink-builder-1.5b-q4_k_m.gguf`) for dual-mode direct + bounded `<think>` healing & 4-tool loop
+//! - SimSimi-inspired instant `/teach` & healed memory (`~/.nioxs/mink_memory.jsonl`)
+//! - Verified replay buffer (`~/.nioxs/mink_replay.jsonl`) for sleep-cycle LoRA growth
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct MeerkatMemory {
+pub struct MinkMemory {
     pub id: u64,
     pub scope: String,
     pub trigger: String,
@@ -25,7 +25,7 @@ pub struct MeerkatMemory {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct MeerkatReplayEntry {
+pub struct MinkReplayEntry {
     pub prompt: String,
     pub failed_draft: Option<String>,
     pub verifier_error: Option<String>,
@@ -42,11 +42,11 @@ pub fn nioxs_home_dir() -> PathBuf {
 }
 
 pub fn memory_path() -> PathBuf {
-    nioxs_home_dir().join("meerkat_memory.jsonl")
+    nioxs_home_dir().join("mink_memory.jsonl")
 }
 
 pub fn replay_path() -> PathBuf {
-    nioxs_home_dir().join("meerkat_replay.jsonl")
+    nioxs_home_dir().join("mink_replay.jsonl")
 }
 
 fn unix_now() -> u64 {
@@ -64,13 +64,13 @@ fn tokenize(text: &str) -> HashSet<String> {
         .collect()
 }
 
-pub fn load_memories(path: &Path) -> Vec<MeerkatMemory> {
+pub fn load_memories(path: &Path) -> Vec<MinkMemory> {
     let Ok(raw) = fs::read_to_string(path) else {
         return Vec::new();
     };
     raw.lines()
         .filter(|l| !l.trim().is_empty())
-        .filter_map(|l| serde_json::from_str::<MeerkatMemory>(l).ok())
+        .filter_map(|l| serde_json::from_str::<MinkMemory>(l).ok())
         .collect()
 }
 
@@ -81,13 +81,13 @@ pub fn append_memory(
     content: &str,
     source: &str,
     verified: bool,
-) -> Result<MeerkatMemory, String> {
+) -> Result<MinkMemory, String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("Failed to create memory dir: {e}"))?;
     }
     let existing = load_memories(path);
     let next_id = existing.iter().map(|m| m.id).max().unwrap_or(0) + 1;
-    let entry = MeerkatMemory {
+    let entry = MinkMemory {
         id: next_id,
         scope: scope.to_string(),
         trigger: trigger.trim().to_string(),
@@ -106,7 +106,7 @@ pub fn append_memory(
     Ok(entry)
 }
 
-pub fn append_replay(path: &Path, entry: &MeerkatReplayEntry) -> Result<(), String> {
+pub fn append_replay(path: &Path, entry: &MinkReplayEntry) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("Failed to create replay dir: {e}"))?;
     }
@@ -122,7 +122,7 @@ pub fn append_replay(path: &Path, entry: &MeerkatReplayEntry) -> Result<(), Stri
 
 const WEB_MEMORY_TTL_SECS: u64 = 24 * 60 * 60;
 
-fn is_memory_fresh(m: &MeerkatMemory, now: u64) -> bool {
+fn is_memory_fresh(m: &MinkMemory, now: u64) -> bool {
     if m.source == "web_healed" {
         now.saturating_sub(m.created_at) <= WEB_MEMORY_TTL_SECS
     } else {
@@ -130,13 +130,13 @@ fn is_memory_fresh(m: &MeerkatMemory, now: u64) -> bool {
     }
 }
 
-pub fn retrieve_memories(path: &Path, query: &str, limit: usize) -> Vec<MeerkatMemory> {
+pub fn retrieve_memories(path: &Path, query: &str, limit: usize) -> Vec<MinkMemory> {
     let q_tokens = tokenize(query);
     if q_tokens.is_empty() {
         return Vec::new();
     }
     let now = unix_now();
-    let mut scored: Vec<(usize, MeerkatMemory)> = load_memories(path)
+    let mut scored: Vec<(usize, MinkMemory)> = load_memories(path)
         .into_iter()
         .filter(|m| is_memory_fresh(m, now))
         .filter_map(|m| {
@@ -168,7 +168,7 @@ pub fn forget_memories(path: &Path, target: &str) -> Result<usize, String> {
         .map_err(|_| format!("Invalid memory id '{target}' (use a number or 'all')"))?;
     let all = load_memories(path);
     let before = all.len();
-    let kept: Vec<MeerkatMemory> = all.into_iter().filter(|m| m.id != id).collect();
+    let kept: Vec<MinkMemory> = all.into_iter().filter(|m| m.id != id).collect();
     let removed = before.saturating_sub(kept.len());
     let mut out = String::new();
     for m in kept {
@@ -267,7 +267,7 @@ fn strip_html_tags(s: &str) -> String {
 pub async fn fetch_web_grounding(query: &str) -> Option<String> {
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(8))
-        .user_agent("Mozilla/5.0 (X11; Linux x86_64) NioXS-Meerkat/0.6")
+        .user_agent("Mozilla/5.0 (X11; Linux x86_64) NioXS-Mink/0.6")
         .build()
         .ok()?;
     let mut snippets = Vec::new();
@@ -367,7 +367,7 @@ async fn fetch_web_page(url: &str) -> String {
     }
     let Ok(client) = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(8))
-        .user_agent("Mozilla/5.0 (X11; Linux x86_64) NioXS-Meerkat/0.6")
+        .user_agent("Mozilla/5.0 (X11; Linux x86_64) NioXS-Mink/0.6")
         .build()
     else {
         return "Error: failed to build HTTP client.".to_string();
@@ -406,7 +406,7 @@ async fn run_python_snippet(code: &str) -> String {
         return "Error: empty python snippet.".to_string();
     }
     let script_path = std::env::temp_dir().join(format!(
-        "nioxs_meerkat_tool_{}_{}.py",
+        "nioxs_mink_tool_{}_{}.py",
         std::process::id(),
         unix_now()
     ));
@@ -434,7 +434,7 @@ async fn run_python_snippet(code: &str) -> String {
     }
 }
 
-/// Executes one of the 4 bounded Meerkat tools (`web_search`, `web_fetch`, `read_file`, `run_python`).
+/// Executes one of the 4 bounded Mink tools (`web_search`, `web_fetch`, `read_file`, `run_python`).
 pub async fn execute_tool(name: &str, arg: &str) -> String {
     match name.trim() {
         "web_search" => fetch_web_grounding(arg.trim())
@@ -493,14 +493,68 @@ pub fn match_wave1_domain<'a>(
         })
 }
 
+/// Pulls Wave 1 LoRA adapters for Mink tiers from GitHub Releases.
+pub async fn pull_wave1_loras(tier: &str) -> anyhow::Result<()> {
+    let (release_tag, dest_subdir, prefix, names): (&str, &str, &str, &[&str]) = match tier {
+        "mink-xs" => (
+            "v0.6.5",
+            "wave1_loras",
+            "tiny-builder-135m",
+            &[
+                "rust-cargo",
+                "python-async",
+                "typescript-node",
+                "cpp-c",
+                "java-kotlin",
+                "csharp-dotnet",
+                "bash-linux",
+                "swift-ios",
+                "php-laravel",
+            ],
+        ),
+        _ => return Ok(()),
+    };
+
+    let dest_dir = nioxs_artifacts::resolve_models_dir().join(dest_subdir);
+    fs::create_dir_all(&dest_dir)?;
+    let client = reqwest::Client::new();
+
+    for name in names {
+        let folder = format!("{prefix}.{name}");
+        if dest_dir.join(&folder).is_dir() {
+            continue;
+        }
+        let archive_name = format!("{folder}.tar.gz");
+        let url = format!(
+            "https://github.com/nio-labs/nio-xs-models/releases/download/{release_tag}/{archive_name}"
+        );
+        println!("Pulling Mink Wave 1 LoRA {archive_name} ({release_tag})...");
+        let resp = client.get(&url).send().await?.error_for_status()?;
+        let bytes = resp.bytes().await?;
+        let tmp_tar = dest_dir.join(&archive_name);
+        fs::write(&tmp_tar, &bytes)?;
+        let status = std::process::Command::new("tar")
+            .args(["-xzf"])
+            .arg(&tmp_tar)
+            .arg("-C")
+            .arg(&dest_dir)
+            .status()?;
+        let _ = fs::remove_file(&tmp_tar);
+        if !status.success() {
+            anyhow::bail!("Failed to extract {archive_name}");
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn test_meerkat_teach_retrieve_and_forget() {
-        let dir = std::env::temp_dir().join(format!("nioxs_meerkat_test_{}", unix_now()));
-        let mem_file = dir.join("meerkat_memory.jsonl");
+    fn test_mink_teach_retrieve_and_forget() {
+        let dir = std::env::temp_dir().join(format!("nioxs_mink_test_{}", unix_now()));
+        let mem_file = dir.join("mink_memory.jsonl");
         let _ = fs::remove_dir_all(&dir);
 
         let m1 = append_memory(
@@ -567,7 +621,7 @@ mod tests {
     #[test]
     fn test_web_healed_memory_ttl() {
         let now = unix_now();
-        let fresh_web = MeerkatMemory {
+        let fresh_web = MinkMemory {
             id: 1,
             scope: "global".into(),
             trigger: "latest rust".into(),
@@ -576,11 +630,11 @@ mod tests {
             verified: true,
             created_at: now.saturating_sub(60),
         };
-        let stale_web = MeerkatMemory {
+        let stale_web = MinkMemory {
             created_at: now.saturating_sub(WEB_MEMORY_TTL_SECS + 10),
             ..fresh_web.clone()
         };
-        let perm_teach = MeerkatMemory {
+        let perm_teach = MinkMemory {
             source: "teach".into(),
             created_at: now.saturating_sub(WEB_MEMORY_TTL_SECS * 90),
             ..fresh_web.clone()

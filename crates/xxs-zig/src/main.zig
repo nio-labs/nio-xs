@@ -2,6 +2,7 @@ const std = @import("std");
 const gguf = @import("gguf.zig");
 const quant = @import("quant.zig");
 const bpe = @import("bpe.zig");
+const lora = @import("lora.zig");
 
 const LayerWeights = struct {
     attn_norm: [*]const u8,
@@ -119,12 +120,14 @@ fn printUsage() void {
         \\       nioxxs -m <model.gguf> [options] <prompt>
         \\Models:
         \\  orca-xxs            Orca XXS 15L Q4_K_M 6-pod fleet (Lead -> Reasoner/Action; --pod <name> for direct pod)
-        \\  orca-xs             Orca XS 135M (use --pod <name>, default coding-expertise)
-        \\  owl | owl-xs        Owl XS 135M Q4_K_M
-        \\  mink | mink-xs      Mink XS 135M (builder; use --scout for scout)
+        \\  orca-xs             Orca XS 135M 13-pod fleet (Lead -> Pod/Reasoner; --pod <name>, --verify)
+        \\  owl | owl-xs        Owl XS 135M Q4_K_M + Folio LoRA (--folio <kids|encyclopedia|finance|analyst|novel|romance>)
+        \\  mink | mink-xs      Mink XS 135M + Wave 1 LoRA (--scout, --lora <rust-cargo|python-async|...>)
         \\Options:
         \\  -m, --model <path>  Explicit path to GGUF model
         \\  --pod <name>        Explicit pod name (orca-xxs / orca-xs)
+        \\  --lora <domain>     Wave 1 LoRA domain for mink / mink-xs
+        \\  --folio <name>      Folio LoRA for owl / owl-xs (default: encyclopedia)
         \\  --web               Enable lightweight DuckDuckGo Web Scout snippet grounding
         \\  -n, --max-tokens N  Max tokens to generate (default: 256)
         \\  --temp <f>          Sampling temperature (default: 0.1 for orca-xxs, 0.35 otherwise)
@@ -147,26 +150,39 @@ const KNOWN_XXS_PODS = [_][]const u8{
 };
 
 const KNOWN_XS_PODS = [_][]const u8{
-    "coding-expertise",
-    "reasoning-think",
-    "python",
-    "rust",
-    "typescript",
-    "go",
-    "cpp",
-    "sql",
-    "bash-cli",
-    "regex-cli",
-    "testing",
-    "security",
-    "systems",
-    "git-devops",
-    "web-api",
-    "data-json",
-    "architecture-diagrams",
-    "debugging",
-    "math-logic",
-    "docs-summary",
+    "pod-0",
+    "pod-1",
+    "pod-2",
+    "pod-3",
+    "pod-4",
+    "pod-5",
+    "reasoner",
+    "architect",
+    "algo-reasoner",
+    "repair-reasoner",
+    "test-reasoner",
+    "security-reasoner",
+};
+
+const MINK_WAVE1_LORAS = [_][]const u8{
+    "rust-cargo",
+    "python-async",
+    "typescript-node",
+    "cpp-c",
+    "java-kotlin",
+    "csharp-dotnet",
+    "bash-linux",
+    "swift-ios",
+    "php-laravel",
+};
+
+const OWL_FOLIOS = [_][]const u8{
+    "kids",
+    "encyclopedia",
+    "finance",
+    "analyst",
+    "novel",
+    "romance",
 };
 
 fn extractRoutePod(text: []const u8) ?[]const u8 {
@@ -219,10 +235,19 @@ fn runInference(
     temp: f32,
     repeat_penalty: f32,
     capture_only: bool,
+    lora_dir: ?[]const u8,
 ) !?[]u8 {
     var gf = try gguf.GgufFile.open(allocator, model_path);
     defer gf.deinit();
     const cfg = gf.cfg;
+
+    var maybe_lora: ?lora.LoraAdapter = if (lora_dir) |ldir|
+        lora.LoraAdapter.load(allocator, ldir, cfg.n_layers) catch null
+    else
+        null;
+    defer if (maybe_lora) |*la| la.deinit();
+    const lora_tmp = try allocator.alloc(f32, if (maybe_lora) |la| la.max_r else 1);
+    defer allocator.free(lora_tmp);
 
     var tok = try bpe.BpeTokenizer.init(allocator, gf.tokens, gf.token_types, gf.merges);
     defer tok.deinit();
@@ -342,6 +367,12 @@ fn runInference(
             try pool.matmul(lw.wq_dtype, lw.wq, cfg.n_heads * cfg.head_dim, cfg.dim, xb, q);
             try pool.matmul(lw.wk_dtype, lw.wk, kv_dim, cfg.dim, xb, k);
             try pool.matmul(lw.wv_dtype, lw.wv, kv_dim, cfg.dim, xb, v);
+            if (maybe_lora) |la| {
+                const ll = la.layers[l];
+                if (ll.q) |*p| p.apply(xb, q, lora_tmp);
+                if (ll.k) |*p| p.apply(xb, k, lora_tmp);
+                if (ll.v) |*p| p.apply(xb, v, lora_tmp);
+            }
 
             applyRope(q, cfg.n_heads, cfg.head_dim, pos, cfg.rope_freq_base);
             applyRope(k, cfg.n_kv_heads, cfg.head_dim, pos, cfg.rope_freq_base);
@@ -378,18 +409,29 @@ fn runInference(
             }
 
             try pool.matmul(lw.wo_dtype, lw.wo, cfg.dim, cfg.n_heads * cfg.head_dim, xb, xb2);
+            if (maybe_lora) |la| {
+                if (la.layers[l].o) |*p| p.apply(xb, xb2, lora_tmp);
+            }
             for (0..cfg.dim) |j| x[j] += xb2[j];
 
             // FFN (SwiGLU)
             rmsNorm(xb, x, lw.ffn_norm, cfg.rms_eps);
             try pool.matmul(lw.w_gate_dtype, lw.w_gate, cfg.hidden_dim, cfg.dim, xb, hb);
             try pool.matmul(lw.w_up_dtype, lw.w_up, cfg.hidden_dim, cfg.dim, xb, hb2);
+            if (maybe_lora) |la| {
+                const ll = la.layers[l];
+                if (ll.gate) |*p| p.apply(xb, hb, lora_tmp);
+                if (ll.up) |*p| p.apply(xb, hb2, lora_tmp);
+            }
             for (0..cfg.hidden_dim) |j| {
                 const val = hb[j];
                 const sig = 1.0 / (1.0 + @exp(-val));
                 hb[j] = (val * sig) * hb2[j];
             }
             try pool.matmul(lw.w_down_dtype, lw.w_down, cfg.dim, cfg.hidden_dim, hb, xb);
+            if (maybe_lora) |la| {
+                if (la.layers[l].down) |*p| p.apply(hb, xb, lora_tmp);
+            }
             for (0..cfg.dim) |j| x[j] += xb[j];
         }
 
@@ -557,7 +599,7 @@ fn ensureModelFile(allocator: std.mem.Allocator, models_dir: []const u8, filenam
     const tags: []const []const u8 = if (std.mem.startsWith(u8, filename, "orca-xxs-"))
         &.{ "v0.9.1", "v0.9.0" }
     else
-        &.{ "v0.9.1", "v0.7.0", "v0.6.0" };
+        &.{ "v0.9.2", "v0.9.1", "v0.8.0", "v0.7.0", "v0.6.0" };
 
     for (tags) |tag| {
         const url = try std.fmt.allocPrint(
@@ -571,6 +613,85 @@ fn ensureModelFile(allocator: std.mem.Allocator, models_dir: []const u8, filenam
         }
     }
     return dest_path;
+}
+
+fn ensureLoraDir(
+    allocator: std.mem.Allocator,
+    models_dir: []const u8,
+    subdir: []const u8,
+    tag: []const u8,
+    folder: []const u8,
+) !?[]u8 {
+    const dest_parent = try std.fs.path.join(allocator, &.{ models_dir, subdir });
+    defer allocator.free(dest_parent);
+    try std.fs.cwd().makePath(dest_parent);
+
+    const dest_dir = try std.fs.path.join(allocator, &.{ dest_parent, folder });
+    const adapter_path = try std.fs.path.join(allocator, &.{ dest_dir, "adapter_model.safetensors" });
+    defer allocator.free(adapter_path);
+    if (fileExists(adapter_path)) return dest_dir;
+
+    const archive_name = try std.fmt.allocPrint(allocator, "{s}.tar.gz", .{folder});
+    defer allocator.free(archive_name);
+    const tmp_tar = try std.fs.path.join(allocator, &.{ dest_parent, archive_name });
+    defer allocator.free(tmp_tar);
+
+    const url = try std.fmt.allocPrint(
+        allocator,
+        "https://github.com/nio-labs/nio-xs-models/releases/download/{s}/{s}",
+        .{ tag, archive_name },
+    );
+    defer allocator.free(url);
+
+    std.debug.print("[nioxxs] auto-pulling LoRA {s} ({s})...\n", .{ archive_name, tag });
+    if (!downloadFileCurl(allocator, url, tmp_tar)) {
+        allocator.free(dest_dir);
+        return null;
+    }
+
+    var child = std.process.Child.init(&.{ "tar", "-xzf", tmp_tar, "-C", dest_parent }, allocator);
+    child.stdout_behavior = .Ignore;
+    child.stderr_behavior = .Ignore;
+    _ = child.spawnAndWait() catch {
+        std.fs.cwd().deleteFile(tmp_tar) catch {};
+        allocator.free(dest_dir);
+        return null;
+    };
+    std.fs.cwd().deleteFile(tmp_tar) catch {};
+    if (fileExists(adapter_path)) return dest_dir;
+    allocator.free(dest_dir);
+    return null;
+}
+
+fn containsCaseInsensitive(haystack: []const u8, needle: []const u8) bool {
+    if (needle.len == 0 or haystack.len < needle.len) return false;
+    var i: usize = 0;
+    while (i + needle.len <= haystack.len) : (i += 1) {
+        if (std.ascii.eqlIgnoreCase(haystack[i .. i + needle.len], needle)) return true;
+    }
+    return false;
+}
+
+fn detectMinkLora(prompt: []const u8) ?[]const u8 {
+    if (containsCaseInsensitive(prompt, "rust") or containsCaseInsensitive(prompt, "cargo")) return "rust-cargo";
+    if (containsCaseInsensitive(prompt, "python") or containsCaseInsensitive(prompt, "async") or containsCaseInsensitive(prompt, "def ")) return "python-async";
+    if (containsCaseInsensitive(prompt, "typescript") or containsCaseInsensitive(prompt, "node") or containsCaseInsensitive(prompt, "javascript")) return "typescript-node";
+    if (containsCaseInsensitive(prompt, "c++") or containsCaseInsensitive(prompt, "cpp")) return "cpp-c";
+    if (containsCaseInsensitive(prompt, "java") or containsCaseInsensitive(prompt, "kotlin")) return "java-kotlin";
+    if (containsCaseInsensitive(prompt, "c#") or containsCaseInsensitive(prompt, "csharp") or containsCaseInsensitive(prompt, "dotnet")) return "csharp-dotnet";
+    if (containsCaseInsensitive(prompt, "bash") or containsCaseInsensitive(prompt, "linux") or containsCaseInsensitive(prompt, "shell")) return "bash-linux";
+    if (containsCaseInsensitive(prompt, "swift") or containsCaseInsensitive(prompt, "ios")) return "swift-ios";
+    if (containsCaseInsensitive(prompt, "php") or containsCaseInsensitive(prompt, "laravel")) return "php-laravel";
+    return null;
+}
+
+fn detectOwlFolio(prompt: []const u8) []const u8 {
+    if (containsCaseInsensitive(prompt, "kid") or containsCaseInsensitive(prompt, "child") or containsCaseInsensitive(prompt, "story")) return "kids";
+    if (containsCaseInsensitive(prompt, "finance") or containsCaseInsensitive(prompt, "stock") or containsCaseInsensitive(prompt, "revenue") or containsCaseInsensitive(prompt, "budget")) return "finance";
+    if (containsCaseInsensitive(prompt, "analyze") or containsCaseInsensitive(prompt, "analyst") or containsCaseInsensitive(prompt, "compare") or containsCaseInsensitive(prompt, "report")) return "analyst";
+    if (containsCaseInsensitive(prompt, "novel") or containsCaseInsensitive(prompt, "chapter") or containsCaseInsensitive(prompt, "fiction")) return "novel";
+    if (containsCaseInsensitive(prompt, "romance") or containsCaseInsensitive(prompt, "love")) return "romance";
+    return "encyclopedia";
 }
 
 fn resolveXxsPodPath(allocator: std.mem.Allocator, models_dir: []const u8, pod: []const u8) ![]u8 {
@@ -640,6 +761,7 @@ fn runWithVerify(
     allocator: std.mem.Allocator,
     models_dir: []const u8,
     pod_path: []const u8,
+    repair_override: ?[]const u8,
     user_prompt: []const u8,
     max_tokens: usize,
     temp: f32,
@@ -648,26 +770,27 @@ fn runWithVerify(
 ) !void {
     const stdout = std.io.getStdOut().writer();
     if (retries == 0) {
-        _ = try runInference(allocator, pod_path, user_prompt, max_tokens, temp, repeat_penalty, false);
+        _ = try runInference(allocator, pod_path, user_prompt, max_tokens, temp, repeat_penalty, false, null);
         return;
     }
 
-    var draft = (try runInference(allocator, pod_path, user_prompt, max_tokens, temp, repeat_penalty, true)).?;
+    var draft = (try runInference(allocator, pod_path, user_prompt, max_tokens, temp, repeat_penalty, true, null)).?;
     var round: usize = 0;
-    const repair_path = try resolveXxsPodPath(allocator, models_dir, "repair-reasoner");
-    defer allocator.free(repair_path);
+    const owned_repair: ?[]u8 = if (repair_override == null) try resolveXxsPodPath(allocator, models_dir, "repair-reasoner") else null;
+    defer if (owned_repair) |rp| allocator.free(rp);
+    const repair_path = repair_override orelse owned_repair.?;
     const active_repair = if (fileExists(repair_path)) repair_path else pod_path;
 
     while (round < retries) : (round += 1) {
         const code = extractPythonCode(draft) orelse break;
         const err_opt = try verifyPythonCode(allocator, code);
         if (err_opt == null) {
-            std.debug.print("[orca-xxs verify] passed (round {d})\n", .{round + 1});
+            std.debug.print("[verify] passed (round {d})\n", .{round + 1});
             break;
         }
         const err_msg = err_opt.?;
         defer allocator.free(err_msg);
-        std.debug.print("[orca-xxs verify] round {d}/{d} failed -> repairing...\n", .{ round + 1, retries });
+        std.debug.print("[verify] round {d}/{d} failed -> repairing...\n", .{ round + 1, retries });
 
         const repair_prompt = try std.fmt.allocPrint(
             allocator,
@@ -676,7 +799,7 @@ fn runWithVerify(
         );
         defer allocator.free(repair_prompt);
         const repair_temp = @min(@as(f32, 0.55), temp + @as(f32, @floatFromInt(round + 1)) * 0.1);
-        const next_draft = (try runInference(allocator, active_repair, repair_prompt, max_tokens, repair_temp, repeat_penalty, true)).?;
+        const next_draft = (try runInference(allocator, active_repair, repair_prompt, max_tokens, repair_temp, repeat_penalty, true, null)).?;
         allocator.free(draft);
         draft = next_draft;
     }
@@ -702,6 +825,8 @@ pub fn main() !void {
     var explicit_model: ?[]const u8 = null;
     var subcmd: ?[]const u8 = null;
     var explicit_pod: ?[]const u8 = null;
+    var explicit_lora: ?[]const u8 = null;
+    var explicit_folio: ?[]const u8 = null;
     var use_scout = false;
     var use_web = false;
     var use_verify = false;
@@ -737,6 +862,12 @@ pub fn main() !void {
         } else if (std.mem.eql(u8, a, "--pod") and ai + 1 < args.len) {
             ai += 1;
             explicit_pod = args[ai];
+        } else if (std.mem.eql(u8, a, "--lora") and ai + 1 < args.len) {
+            ai += 1;
+            explicit_lora = args[ai];
+        } else if (std.mem.eql(u8, a, "--folio") and ai + 1 < args.len) {
+            ai += 1;
+            explicit_folio = args[ai];
         } else if (std.mem.eql(u8, a, "--scout")) {
             use_scout = true;
         } else if (std.mem.eql(u8, a, "--web")) {
@@ -779,7 +910,7 @@ pub fn main() !void {
     const active_retries: usize = if (use_verify) max_retries else 0;
 
     if (explicit_model) |m| {
-        try runWithVerify(allocator, models_dir, m, user_prompt, max_tokens, temp, repeat_penalty, active_retries);
+        try runWithVerify(allocator, models_dir, m, null, user_prompt, max_tokens, temp, repeat_penalty, active_retries);
         return;
     }
 
@@ -806,12 +937,12 @@ pub fn main() !void {
             const pod_path = try resolveXxsPodPath(allocator, models_dir, pod);
             defer allocator.free(pod_path);
             if (fileExists(pod_path)) {
-                _ = try runInference(allocator, pod_path, effective_prompt, max_tokens, temp, repeat_penalty, false);
+                _ = try runInference(allocator, pod_path, effective_prompt, max_tokens, temp, repeat_penalty, false, null);
                 return;
             }
             const base_path = try ensureModelFile(allocator, models_dir, "orca-xxs-70m-q8_0.gguf");
             defer allocator.free(base_path);
-            _ = try runInference(allocator, base_path, effective_prompt, max_tokens, temp, repeat_penalty, false);
+            _ = try runInference(allocator, base_path, effective_prompt, max_tokens, temp, repeat_penalty, false, null);
             return;
         }
 
@@ -823,7 +954,7 @@ pub fn main() !void {
         const lead_path = try resolveXxsPodPath(allocator, models_dir, "lead");
         defer allocator.free(lead_path);
         if (fileExists(lead_path)) {
-            const lead_out = (try runInference(allocator, lead_path, user_prompt, 32, 0.0, repeat_penalty, true)).?;
+            const lead_out = (try runInference(allocator, lead_path, user_prompt, 32, 0.0, repeat_penalty, true, null)).?;
             defer allocator.free(lead_out);
 
             const pod = extractRoutePod(lead_out) orelse "general";
@@ -832,7 +963,7 @@ pub fn main() !void {
                 defer allocator.free(reasoner_path);
                 if (fileExists(reasoner_path)) {
                     std.debug.print("[orca-xxs] routed -> reasoner -> general\n", .{});
-                    const plan = (try runInference(allocator, reasoner_path, effective_prompt, max_tokens, temp, repeat_penalty, true)).?;
+                    const plan = (try runInference(allocator, reasoner_path, effective_prompt, max_tokens, temp, repeat_penalty, true, null)).?;
                     defer allocator.free(plan);
 
                     const general_path = try resolveXxsPodPath(allocator, models_dir, "general");
@@ -844,7 +975,7 @@ pub fn main() !void {
                             .{ effective_prompt, plan },
                         );
                         defer allocator.free(handoff_prompt);
-                        _ = try runInference(allocator, general_path, handoff_prompt, max_tokens, temp, repeat_penalty, false);
+                        _ = try runInference(allocator, general_path, handoff_prompt, max_tokens, temp, repeat_penalty, false, null);
                     } else {
                         const stdout = std.io.getStdOut().writer();
                         try stdout.writeAll(plan);
@@ -858,68 +989,96 @@ pub fn main() !void {
             defer allocator.free(pod_path);
             if (fileExists(pod_path)) {
                 std.debug.print("[orca-xxs] routed -> {s}\n", .{pod});
-                _ = try runInference(allocator, pod_path, effective_prompt, max_tokens, temp, repeat_penalty, false);
+                _ = try runInference(allocator, pod_path, effective_prompt, max_tokens, temp, repeat_penalty, false, null);
             } else {
                 const base_path = try ensureModelFile(allocator, models_dir, "orca-xxs-70m-q8_0.gguf");
                 defer allocator.free(base_path);
                 std.debug.print("[orca-xxs] routed -> {s} (pod not installed; using orca-xxs-70m-q8_0.gguf)\n", .{pod});
-                _ = try runInference(allocator, base_path, effective_prompt, max_tokens, temp, repeat_penalty, false);
+                _ = try runInference(allocator, base_path, effective_prompt, max_tokens, temp, repeat_penalty, false, null);
             }
             return;
         }
 
         const base_path = try ensureModelFile(allocator, models_dir, "orca-xxs-70m-q8_0.gguf");
         defer allocator.free(base_path);
-        _ = try runInference(allocator, base_path, effective_prompt, max_tokens, temp, repeat_penalty, false);
+        _ = try runInference(allocator, base_path, effective_prompt, max_tokens, temp, repeat_penalty, false, null);
         return;
     }
 
     if (std.mem.eql(u8, sc, "orca-xs")) {
+        const xs_repair_path = try ensureModelFile(allocator, models_dir, "orca-xs-repair-reasoner-135m-q4_k_m.gguf");
+        defer allocator.free(xs_repair_path);
+
         if (explicit_pod) |pod| {
             const pod_name = try std.fmt.allocPrint(allocator, "orca-xs-{s}-135m-q4_k_m.gguf", .{pod});
             defer allocator.free(pod_name);
             const pod_path = try ensureModelFile(allocator, models_dir, pod_name);
             defer allocator.free(pod_path);
             if (fileExists(pod_path)) {
-                _ = try runInference(allocator, pod_path, user_prompt, max_tokens, temp, repeat_penalty, false);
+                try runWithVerify(allocator, models_dir, pod_path, xs_repair_path, user_prompt, max_tokens, temp, repeat_penalty, active_retries);
                 return;
             }
-            const fallback_path = try ensureModelFile(allocator, models_dir, "orca-xs-coding-expertise-135m-q4_k_m.gguf");
+            const fallback_path = try ensureModelFile(allocator, models_dir, "orca-xs-pod-0-135m-q4_k_m.gguf");
             defer allocator.free(fallback_path);
-            _ = try runInference(allocator, fallback_path, user_prompt, max_tokens, temp, repeat_penalty, false);
+            try runWithVerify(allocator, models_dir, fallback_path, xs_repair_path, user_prompt, max_tokens, temp, repeat_penalty, active_retries);
             return;
         }
 
         const xs_lead_path = try ensureModelFile(allocator, models_dir, "orca-xs-lead-135m-q4_k_m.gguf");
         defer allocator.free(xs_lead_path);
         if (fileExists(xs_lead_path)) {
-            const lead_out = (try runInference(allocator, xs_lead_path, user_prompt, 32, 0.0, repeat_penalty, true)).?;
+            const lead_out = (try runInference(allocator, xs_lead_path, user_prompt, 32, 0.0, repeat_penalty, true, null)).?;
             defer allocator.free(lead_out);
-            const routed = extractRoutePod(lead_out) orelse "coding-expertise";
+            const routed = extractRoutePod(lead_out) orelse "pod-0";
             const pod_name = try std.fmt.allocPrint(allocator, "orca-xs-{s}-135m-q4_k_m.gguf", .{routed});
             defer allocator.free(pod_name);
             const pod_path = try ensureModelFile(allocator, models_dir, pod_name);
             defer allocator.free(pod_path);
             if (fileExists(pod_path)) {
                 std.debug.print("[orca-xs] routed -> {s}\n", .{routed});
-                _ = try runInference(allocator, pod_path, user_prompt, max_tokens, temp, repeat_penalty, false);
+                try runWithVerify(allocator, models_dir, pod_path, xs_repair_path, user_prompt, max_tokens, temp, repeat_penalty, active_retries);
                 return;
             }
         }
-        const fallback_path = try ensureModelFile(allocator, models_dir, "orca-xs-coding-expertise-135m-q4_k_m.gguf");
+        const fallback_path = try ensureModelFile(allocator, models_dir, "orca-xs-pod-0-135m-q4_k_m.gguf");
         defer allocator.free(fallback_path);
-        _ = try runInference(allocator, fallback_path, user_prompt, max_tokens, temp, repeat_penalty, false);
+        try runWithVerify(allocator, models_dir, fallback_path, xs_repair_path, user_prompt, max_tokens, temp, repeat_penalty, active_retries);
         return;
     }
 
-    const model_name = if (std.mem.eql(u8, sc, "owl") or std.mem.eql(u8, sc, "owl-xs"))
-        "owl-xs-135m-q4_k_m.gguf"
-    else if (use_scout)
+    if (std.mem.eql(u8, sc, "owl") or std.mem.eql(u8, sc, "owl-xs")) {
+        const model_path = try ensureModelFile(allocator, models_dir, "owl-xs-135m-q4_k_m.gguf");
+        defer allocator.free(model_path);
+        const folio = explicit_folio orelse detectOwlFolio(user_prompt);
+        const folder = try std.fmt.allocPrint(allocator, "owl-xs-135m.folio-{s}", .{folio});
+        defer allocator.free(folder);
+        const lora_dir = try ensureLoraDir(allocator, models_dir, "owl_xs_loras", "v0.8.0", folder);
+        defer if (lora_dir) |ld| allocator.free(ld);
+        if (lora_dir != null) {
+            std.debug.print("[owl-xs] folio -> {s}\n", .{folio});
+        }
+        _ = try runInference(allocator, model_path, user_prompt, max_tokens, temp, repeat_penalty, false, lora_dir);
+        return;
+    }
+
+    const model_name = if (use_scout)
         "mink-xs-scout-135m-q4_k_m.gguf"
     else
         "mink-xs-builder-135m-q4_k_m.gguf";
     const model_path = try ensureModelFile(allocator, models_dir, model_name);
     defer allocator.free(model_path);
 
-    _ = try runInference(allocator, model_path, user_prompt, max_tokens, temp, repeat_penalty, false);
+    var mink_lora_dir: ?[]u8 = null;
+    defer if (mink_lora_dir) |ld| allocator.free(ld);
+    if (!use_scout) {
+        if (explicit_lora orelse detectMinkLora(user_prompt)) |dom| {
+            const folder = try std.fmt.allocPrint(allocator, "tiny-builder-135m.{s}", .{dom});
+            defer allocator.free(folder);
+            mink_lora_dir = try ensureLoraDir(allocator, models_dir, "wave1_loras", "v0.6.5", folder);
+            if (mink_lora_dir != null) {
+                std.debug.print("[mink-xs] Wave 1 LoRA -> {s}\n", .{dom});
+            }
+        }
+    }
+    _ = try runInference(allocator, model_path, user_prompt, max_tokens, temp, repeat_penalty, false, mink_lora_dir);
 }

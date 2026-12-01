@@ -3,7 +3,7 @@ use nioxs_provider::{ActiveTurns, App, router};
 use nioxs_storage::NioDb;
 use std::sync::Arc;
 
-mod meerkat;
+mod mink;
 mod orca_xs;
 mod owl_xs;
 mod skate_safety;
@@ -1049,15 +1049,15 @@ Environment: NIOXS_LISTEN (127.0.0.1:7460), NIOXS_DEVICE (auto|cpu|gpu), NIOXS_D
                 "orca-omni" => (vec!["orca-nano", "orca-mini"], None),
                 "orca-s" => (vec!["orca-nano", "orca-xs-lead"], None),
                 "orca-xs" => (vec!["orca-xs"], None),
-                "mink-xs" | "meerkat-xs" => (vec!["mink-xs-"], None),
+                "mink-xs" => (vec!["mink-xs-"], None),
                 "owl-xs" => (vec!["owl-xs-135m", "orca-xs-tokenizer"], None),
                 "owl" => (
                     vec!["owl-0.5b-iq3_xxs", "orca-tokenizer", "atlas-core-"],
                     None,
                 ),
                 "atlas-core" => (vec!["atlas-core-"], None),
-                "mink-s" | "meerkat-s" => (vec!["mink-s-reflex"], None),
-                "mink" | "meerkat" => (vec!["mink-"], None),
+                "mink-s" => (vec!["mink-s-reflex"], None),
+                "mink" => (vec!["mink-"], None),
                 "health-wellness" => (
                     vec!["health"],
                     Some(("wave1_bundle_manifest.json", "v0.6.1")),
@@ -1109,9 +1109,15 @@ Environment: NIOXS_LISTEN (127.0.0.1:7460), NIOXS_DEVICE (auto|cpu|gpu), NIOXS_D
                 let _ = nioxs_artifacts::prompt_and_pull_if_needed(&entry.model_id, auto_yes)
                     .map_err(|e| format!("Failed to pull {}: {e}", entry.model_id))?;
             }
-            owl_xs::pull_lora_pack(&lowered)
-                .await
-                .map_err(|e| format!("Failed to pull LoRAs for {lowered}: {e}"))?;
+            if lowered.starts_with("mink") {
+                mink::pull_wave1_loras(&lowered)
+                    .await
+                    .map_err(|e| format!("Failed to pull Mink Wave 1 LoRAs for {lowered}: {e}"))?;
+            } else {
+                owl_xs::pull_lora_pack(&lowered)
+                    .await
+                    .map_err(|e| format!("Failed to pull LoRAs for {lowered}: {e}"))?;
+            }
             let (manifest_name, tag) = manifest_tag.unwrap_or(("pod_manifest.json", "v0.6.0"));
             let manifest_url = format!(
                 "https://github.com/nio-labs/nio-xs-models/releases/download/{tag}/{manifest_name}"
@@ -1731,19 +1737,19 @@ Environment: NIOXS_LISTEN (127.0.0.1:7460), NIOXS_DEVICE (auto|cpu|gpu), NIOXS_D
         let raw_args: Vec<String> = std::env::args().skip(2).collect();
         return Ok(owl_xs::run_owl_xs_cli(raw_args).await?);
     }
-    if matches!(arg.as_deref(), Some("mink-xs" | "meerkat-xs")) {
+    if matches!(arg.as_deref(), Some("mink-xs")) {
         let mut raw_args = vec!["--xs".to_string()];
         raw_args.extend(std::env::args().skip(2));
-        return Ok(run_meerkat_cli(raw_args).await?);
+        return Ok(run_mink_cli(raw_args).await?);
     }
-    if matches!(arg.as_deref(), Some("mink-s" | "meerkat-s")) {
+    if matches!(arg.as_deref(), Some("mink-s")) {
         let mut raw_args = vec!["--small".to_string()];
         raw_args.extend(std::env::args().skip(2));
-        return Ok(run_meerkat_cli(raw_args).await?);
+        return Ok(run_mink_cli(raw_args).await?);
     }
-    if matches!(arg.as_deref(), Some("mink" | "meerkat" | "penguin")) {
+    if matches!(arg.as_deref(), Some("mink" | "penguin")) {
         let raw_args: Vec<String> = std::env::args().skip(2).collect();
-        return Ok(run_meerkat_cli(raw_args).await?);
+        return Ok(run_mink_cli(raw_args).await?);
     }
     if matches!(
         arg.as_deref(),
@@ -3226,7 +3232,7 @@ mod tests {
     }
 }
 
-struct MeerkatOpts {
+struct MinkOpts {
     use_baby: bool,
     use_xs: bool,
     use_builder: bool,
@@ -3241,19 +3247,19 @@ struct MeerkatOpts {
     device_pref: nioxs_engine::DevicePreference,
 }
 
-async fn run_meerkat_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
+async fn run_mink_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
     if matches!(raw_args.first().map(|s| s.as_str()), Some("-h" | "--help")) {
         println!(
             "Usage: nioxs mink [--small|--xs] [--chat] [--builder] [--tools] [--search] [--teach <fact>] [--memories] [--forget <id|all>] [--think|--no-think] [--verify|--no-verify] [--retries <N>] [--verbose|-v] [prompt]"
         );
         println!(
-            "  teach <trigger => fact>   Save an instant SimSimi-style memory to ~/.nioxs/meerkat_memory.jsonl"
+            "  teach <trigger => fact>   Save an instant SimSimi-style memory to ~/.nioxs/mink_memory.jsonl"
         );
         return Ok(());
     }
 
-    let mem_path = meerkat::memory_path();
-    let rep_path = meerkat::replay_path();
+    let mem_path = mink::memory_path();
+    let rep_path = mink::replay_path();
     if raw_args.first().map(|s| s.as_str()) == Some("teach") {
         let joined = raw_args[1..].join(" ");
         if joined.trim().is_empty() {
@@ -3265,7 +3271,7 @@ async fn run_meerkat_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
             .split_once("=>")
             .map(|(a, b)| (a.trim(), b.trim()))
             .unwrap_or((joined.trim(), joined.trim()));
-        let saved = meerkat::append_memory(&mem_path, "global", trigger, content, "teach", true)
+        let saved = mink::append_memory(&mem_path, "global", trigger, content, "teach", true)
             .map_err(|e| anyhow::anyhow!(e))?;
         println!(
             "✔ Taught Mink [id={}] ({}): {}",
@@ -3275,7 +3281,7 @@ async fn run_meerkat_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
     }
 
     let mut chat_mode = raw_args.is_empty();
-    let mut opts = MeerkatOpts {
+    let mut opts = MinkOpts {
         use_baby: false,
         use_xs: false,
         use_builder: false,
@@ -3310,7 +3316,7 @@ async fn run_meerkat_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
             "--cpu" => opts.device_pref = nioxs_engine::DevicePreference::Cpu,
             "--gpu" => opts.device_pref = nioxs_engine::DevicePreference::Gpu,
             "--memories" => {
-                let all = meerkat::load_memories(&mem_path);
+                let all = mink::load_memories(&mem_path);
                 if all.is_empty() {
                     println!("(no Mink memories saved yet in {})", mem_path.display());
                 } else {
@@ -3328,7 +3334,7 @@ async fn run_meerkat_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
                     .next()
                     .ok_or_else(|| anyhow::anyhow!("--forget requires <id|all>"))?;
                 let n =
-                    meerkat::forget_memories(&mem_path, &target).map_err(|e| anyhow::anyhow!(e))?;
+                    mink::forget_memories(&mem_path, &target).map_err(|e| anyhow::anyhow!(e))?;
                 println!("✔ Forgot {n} Mink memory entry(s).");
                 return Ok(());
             }
@@ -3341,7 +3347,7 @@ async fn run_meerkat_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
                     .map(|(a, b)| (a.trim(), b.trim()))
                     .unwrap_or((fact.trim(), fact.trim()));
                 let saved =
-                    meerkat::append_memory(&mem_path, "global", trigger, content, "teach", true)
+                    mink::append_memory(&mem_path, "global", trigger, content, "teach", true)
                         .map_err(|e| anyhow::anyhow!(e))?;
                 println!("✔ Taught Mink [id={}]: {}", saved.id, saved.content);
                 if prompt_parts.is_empty() && iter.len() == 0 && !chat_mode {
@@ -3381,17 +3387,17 @@ async fn run_meerkat_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
     } else if opts.use_baby && !opts.use_xs {
         if !models_dir.join("mink-s-reflex-0.5b-iq3_xxs.gguf").is_file()
             && !models_dir
-                .join("tiny-meerkat-reflex-0.5b-iq3_xxs.gguf")
+                .join("mink-s-reflex-0.5b-iq3_xxs.gguf")
                 .is_file()
             && !models_dir
-                .join("tiny-meerkat-reflex-0.5b-iq3_s.gguf")
+                .join("mink-s-reflex-0.5b-iq3_s.gguf")
                 .is_file()
         {
             eprintln!("\x1b[1;36m[Mink S]\x1b[0m Auto-pulling missing Mink S model...");
             let _ = nioxs_artifacts::ensure_model_ready("mink-s-reflex", None);
         }
-    } else if !models_dir.join("meerkat-scout-0.5b-q4_k_m.gguf").is_file()
-        && !models_dir.join("meerkat-builder-1.5b-q4_k_m.gguf").is_file()
+    } else if !models_dir.join("mink-scout-0.5b-q4_k_m.gguf").is_file()
+        && !models_dir.join("mink-builder-1.5b-q4_k_m.gguf").is_file()
     {
         nioxs_artifacts::ensure_fleet_ready("Mink fleet", &["mink-scout", "mink-builder"], None);
     }
@@ -3408,8 +3414,7 @@ async fn run_meerkat_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
         } else {
             [
                 models_dir.join("mink-s-reflex-0.5b-iq3_xxs.gguf"),
-                models_dir.join("tiny-meerkat-reflex-0.5b-iq3_xxs.gguf"),
-                models_dir.join("tiny-meerkat-reflex-0.5b-iq3_s.gguf"),
+                models_dir.join("mink-s-reflex-0.5b-iq3_s.gguf"),
             ]
             .into_iter()
             .find(|p| p.is_file())
@@ -3431,14 +3436,12 @@ async fn run_meerkat_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
             })?;
             let xs_scout = [
                 models_dir.join("mink-xs-scout-135m-q4_k_m.gguf"),
-                models_dir.join("baby-meerkat-scout-135m-q4_k_m.gguf"),
             ]
             .into_iter()
             .find(|p| p.is_file())
             .unwrap_or_else(|| models_dir.join("mink-xs-scout-135m-q4_k_m.gguf"));
             let xs_builder = [
                 models_dir.join("mink-xs-builder-135m-q4_k_m.gguf"),
-                models_dir.join("baby-meerkat-builder-135m-q4_k_m.gguf"),
             ]
             .into_iter()
             .find(|p| p.is_file())
@@ -3460,20 +3463,18 @@ async fn run_meerkat_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
         })?;
         let scout = [
             models_dir.join("mink-scout-0.5b-q4_k_m.gguf"),
-            models_dir.join("meerkat-scout-0.5b-q4_k_m.gguf"),
             models_dir.join("penguin-scout-0.5b-q4_k_m.gguf"),
         ]
         .into_iter()
         .find(|p| p.is_file())
-        .unwrap_or_else(|| models_dir.join("meerkat-scout-0.5b-q4_k_m.gguf"));
+        .unwrap_or_else(|| models_dir.join("mink-scout-0.5b-q4_k_m.gguf"));
         let builder = [
             models_dir.join("mink-builder-1.5b-q4_k_m.gguf"),
-            models_dir.join("meerkat-builder-1.5b-q4_k_m.gguf"),
             models_dir.join("penguin-builder-1.5b-q4_k_m.gguf"),
         ]
         .into_iter()
         .find(|p| p.is_file())
-        .unwrap_or_else(|| models_dir.join("meerkat-builder-1.5b-q4_k_m.gguf"));
+        .unwrap_or_else(|| models_dir.join("mink-builder-1.5b-q4_k_m.gguf"));
         (tok, scout, builder)
     };
     if !scout_path.is_file() && !builder_path.is_file() {
@@ -3493,7 +3494,7 @@ async fn run_meerkat_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
         if prompt.trim().is_empty() {
             return Err(anyhow::anyhow!("Empty prompt. Usage: nioxs mink <prompt>"));
         }
-        let _ = run_meerkat_turn(
+        let _ = run_mink_turn(
             &prompt,
             &[],
             &opts,
@@ -3528,7 +3529,7 @@ async fn run_meerkat_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
             break;
         }
         if input == "/memories" {
-            for m in meerkat::load_memories(&mem_path) {
+            for m in mink::load_memories(&mem_path) {
                 println!(
                     "#{} [{}|{}] {} => {}",
                     m.id, m.scope, m.source, m.trigger, m.content
@@ -3537,14 +3538,14 @@ async fn run_meerkat_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
             continue;
         }
         if let Some(target) = input.strip_prefix("/forget ") {
-            let n = meerkat::forget_memories(&mem_path, target.trim())
+            let n = mink::forget_memories(&mem_path, target.trim())
                 .map_err(|e| anyhow::anyhow!(e))?;
             println!("✔ Forgot {n} memory entry(s).");
             continue;
         }
-        print!("meerkat> ");
+        print!("mink> ");
         let _ = std::io::Write::flush(&mut std::io::stdout());
-        let resp = run_meerkat_turn(
+        let resp = run_mink_turn(
             input,
             &history,
             &opts,
@@ -3564,10 +3565,10 @@ async fn run_meerkat_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn run_meerkat_turn(
+async fn run_mink_turn(
     prompt: &str,
     history: &[(String, String)],
-    opts: &MeerkatOpts,
+    opts: &MinkOpts,
     mem_path: &std::path::Path,
     rep_path: &std::path::Path,
     scout_path: &std::path::Path,
@@ -3580,17 +3581,17 @@ async fn run_meerkat_turn(
         scout_path.to_path_buf()
     };
 
-    if let Some((trigger, fact)) = meerkat::extract_natural_teaching(prompt) {
+    if let Some((trigger, fact)) = mink::extract_natural_teaching(prompt) {
         if let Ok(saved) =
-            meerkat::append_memory(mem_path, "global", &trigger, &fact, "natural_teach", true)
+            mink::append_memory(mem_path, "global", &trigger, &fact, "natural_teach", true)
         {
             println!("✔ Learned [id={}]: {}", saved.id, saved.content);
         }
     }
 
-    let mut memories = meerkat::retrieve_memories(mem_path, prompt, 3);
+    let mut memories = mink::retrieve_memories(mem_path, prompt, 3);
     memories.retain(|m| m.source != "healed");
-    let taught_name = meerkat::load_memories(mem_path)
+    let taught_name = mink::load_memories(mem_path)
         .into_iter()
         .rev()
         .find(|m| {
@@ -3625,7 +3626,7 @@ async fn run_meerkat_turn(
     .any(|kw| lower_q.contains(kw));
 
     let mut auto_need_web = opts.use_search;
-    let mut auto_need_code = meerkat::looks_like_code_task(prompt, "");
+    let mut auto_need_code = mink::looks_like_code_task(prompt, "");
     let tools_enabled = opts.use_tools || opts.use_builder || prompt.contains("<tool ");
     if !auto_need_web && !tools_enabled && !asks_identity && scout_path.is_file() {
         let cls_path = if opts.use_baby && builder_path.is_file() {
@@ -3682,7 +3683,7 @@ async fn run_meerkat_turn(
         if opts.verbose {
             println!("\x1b[1;36m[Mink Scout]\x1b[0m Scouting the web...");
         }
-        if let Some(snip) = meerkat::fetch_web_grounding(prompt).await {
+        if let Some(snip) = mink::fetch_web_grounding(prompt).await {
             used_web = true;
             if opts.verbose {
                 println!(
@@ -3705,20 +3706,20 @@ async fn run_meerkat_turn(
             .file_name()
             .and_then(|s| s.to_str())
             .is_some_and(|n| {
-                n.starts_with("mink-s-reflex-0.5b") || n.starts_with("tiny-meerkat-reflex-0.5b")
+                n.starts_with("mink-s-reflex-0.5b")
             });
     let using_builder = (tools_enabled || auto_need_code || used_web || !scout_path.is_file())
         && builder_path.is_file();
     let active_tier_prefix = if using_reflex_05b {
-        "meerkat-scout-0.5b"
+        "mink-scout-0.5b"
     } else if opts.use_baby {
         "tiny-builder-135m"
     } else if using_builder {
-        "meerkat-builder-1.5b"
+        "mink-builder-1.5b"
     } else {
-        "meerkat-scout-0.5b"
+        "mink-scout-0.5b"
     };
-    let wave1_domains = meerkat::list_wave1_domains(active_tier_prefix);
+    let wave1_domains = mink::list_wave1_domains(active_tier_prefix);
     let mut selected_lora: Option<(String, std::path::PathBuf)> = None;
     let mut reusable_engine: Option<(std::path::PathBuf, nioxs_engine::AstEngine)> = None;
     if (auto_need_code || opts.use_builder) && !wave1_domains.is_empty() && scout_path.is_file() {
@@ -3740,7 +3741,7 @@ async fn run_meerkat_turn(
             while let Some(c) = d_rx.recv().await {
                 verdict.push_str(&c);
             }
-            if let Some((d, p)) = meerkat::match_wave1_domain(&wave1_domains, &verdict) {
+            if let Some((d, p)) = mink::match_wave1_domain(&wave1_domains, &verdict) {
                 selected_lora = Some((d.clone(), p.clone()));
                 if opts.verbose {
                     println!("\x1b[1;35m[Mink LoRA]\x1b[0m Selected Wave 1 adapter: {d}");
@@ -3767,7 +3768,7 @@ async fn run_meerkat_turn(
             .is_some_and(|(d, _)| d != "python-async")
     {
         // Wave 1 135M LoRAs were trained on the frozen SmolLM2-135M-Instruct base (scout_path),
-        // whereas baby-meerkat-builder-135m is our 5.6k-row Python Algo+Repair specialist.
+        // whereas mink-xs-builder-135m is our 5.6k-row Python Algo+Repair specialist.
         scout_path.to_path_buf()
     } else if using_builder {
         builder_path.to_path_buf()
@@ -3799,13 +3800,13 @@ async fn run_meerkat_turn(
     } else if opts.use_baby {
         if let Some((ref dom, _)) = selected_lora {
             format!(
-                "You are Nio Tiny Meerkat ({dom}), created by Nio Labs. Output clean, accurate code."
+                "You are Nio Mink ({dom}), created by Nio Labs. Output clean, accurate code."
             )
         } else if think_enabled {
-            "You are Nio Tiny Meerkat, created by Nio Labs. Output clean, accurate code."
+            "You are Nio Mink, created by Nio Labs. Output clean, accurate code."
                 .to_string()
         } else {
-            "You are Nio Tiny Meerkat, created by Nio Labs. Be natural, concise, and accurate. Always follow [Identity] and [Known User Facts] directly.".to_string()
+            "You are Nio Mink, created by Nio Labs. Be natural, concise, and accurate. Always follow [Identity] and [Known User Facts] directly.".to_string()
         }
     } else if think_enabled {
         format!(
@@ -3863,24 +3864,24 @@ async fn run_meerkat_turn(
             flow.push(&chunk);
         }
     }
-    if hide_tool_xml && meerkat::extract_tool_call(&full_resp).is_none() {
+    if hide_tool_xml && mink::extract_tool_call(&full_resp).is_none() {
         flow.push(&full_resp);
     }
     flow.finish();
-    if !hide_tool_xml || meerkat::extract_tool_call(&full_resp).is_none() {
+    if !hide_tool_xml || mink::extract_tool_call(&full_resp).is_none() {
         println!();
     }
 
     let mut active_model = initial_path
         .file_name()
         .and_then(|s| s.to_str())
-        .unwrap_or("meerkat")
+        .unwrap_or("mink")
         .to_string();
 
     if tools_enabled && builder_path.is_file() {
         let mut cached_builder = if using_builder { Some(engine) } else { None };
         for tool_step in 1..=3 {
-            let Some((tool_name, tool_arg)) = meerkat::extract_tool_call(&full_resp) else {
+            let Some((tool_name, tool_arg)) = mink::extract_tool_call(&full_resp) else {
                 break;
             };
             if opts.verbose {
@@ -3889,7 +3890,7 @@ async fn run_meerkat_turn(
                     tool_step, tool_name, tool_arg
                 );
             }
-            let tool_out = meerkat::execute_tool(&tool_name, &tool_arg).await;
+            let tool_out = mink::execute_tool(&tool_name, &tool_arg).await;
             if tool_name == "web_search" || tool_name == "web_fetch" {
                 used_web = true;
             }
@@ -3916,20 +3917,20 @@ async fn run_meerkat_turn(
                     b_flow.push(&chunk);
                 }
             }
-            if hide_tool_xml && meerkat::extract_tool_call(&full_resp).is_none() {
+            if hide_tool_xml && mink::extract_tool_call(&full_resp).is_none() {
                 b_flow.push(&full_resp);
             }
             b_flow.finish();
-            if !hide_tool_xml || meerkat::extract_tool_call(&full_resp).is_none() {
+            if !hide_tool_xml || mink::extract_tool_call(&full_resp).is_none() {
                 println!();
             }
-            active_model = "meerkat-builder-1.5b-q4_k_m.gguf".to_string();
+            active_model = "mink-builder-1.5b-q4_k_m.gguf".to_string();
         }
     }
 
     let should_verify = opts
         .force_verify
-        .unwrap_or_else(|| meerkat::looks_like_code_task(prompt, &full_resp));
+        .unwrap_or_else(|| mink::looks_like_code_task(prompt, &full_resp));
     let mut healed = false;
     let mut verified_opt: Option<bool> = None;
 
@@ -3943,7 +3944,7 @@ async fn run_meerkat_turn(
         if !ok && builder_path.is_file() {
             let web_heal = if web_block.is_empty() && opts.use_search {
                 println!("\x1b[1;36m[Mink Web]\x1b[0m Fetching grounding...");
-                meerkat::fetch_web_grounding(prompt)
+                mink::fetch_web_grounding(prompt)
                     .await
                     .map(|s| format!("\n\n[Web Grounding]\n- {s}"))
                     .unwrap_or_default()
@@ -3988,10 +3989,10 @@ async fn run_meerkat_turn(
                 } else if opts.use_baby {
                     if let Some((ref dom, _)) = selected_lora {
                         format!(
-                            "You are Nio Tiny Meerkat ({dom}), created by Nio Labs. Output clean, accurate code."
+                            "You are Nio Mink ({dom}), created by Nio Labs. Output clean, accurate code."
                         )
                     } else {
-                        "You are Nio Tiny Meerkat, created by Nio Labs. Output clean, accurate code.".to_string()
+                        "You are Nio Mink, created by Nio Labs. Output clean, accurate code.".to_string()
                     }
                 } else {
                     format!(
@@ -4052,7 +4053,7 @@ async fn run_meerkat_turn(
                 active_model = heal_model_path
                     .file_name()
                     .and_then(|s| s.to_str())
-                    .unwrap_or("meerkat-builder-1.5b-q4_k_m.gguf")
+                    .unwrap_or("mink-builder-1.5b-q4_k_m.gguf")
                     .to_string();
                 let res = verify_orca_with_mode(&full_resp, "code");
                 ok = res.0;
@@ -4060,9 +4061,9 @@ async fn run_meerkat_turn(
             }
             if ok {
                 healed = true;
-                let _ = meerkat::append_replay(
+                let _ = mink::append_replay(
                     rep_path,
-                    &meerkat::MeerkatReplayEntry {
+                    &mink::MinkReplayEntry {
                         prompt: prompt.to_string(),
                         failed_draft: Some(first_draft),
                         verifier_error: Some(first_err.clone()),
@@ -4075,7 +4076,7 @@ async fn run_meerkat_turn(
                     },
                 );
                 let short_first = orca_xs::compact_verify_issue(&first_err);
-                let _ = meerkat::append_memory(
+                let _ = mink::append_memory(
                     mem_path,
                     "project",
                     prompt,
@@ -4089,14 +4090,14 @@ async fn run_meerkat_turn(
         if !ok && opts.verbose {
             eprintln!("[Mink Verify] Last error: {err}");
         }
-    } else if meerkat::looks_like_knowledge_gap(&full_resp) && builder_path.is_file() {
+    } else if mink::looks_like_knowledge_gap(&full_resp) && builder_path.is_file() {
         let web_heal = if web_block.is_empty() {
             if opts.verbose {
                 println!(
                     "\x1b[1;36m[Mink Scout]\x1b[0m Knowledge gap detected; scouting the web..."
                 );
             }
-            meerkat::fetch_web_grounding(prompt)
+            mink::fetch_web_grounding(prompt)
                 .await
                 .map(|s| {
                     used_web = true;
@@ -4130,9 +4131,9 @@ async fn run_meerkat_turn(
             }
             b_flow.finish();
             println!();
-            active_model = "meerkat-builder-1.5b-q4_k_m.gguf".to_string();
+            active_model = "mink-builder-1.5b-q4_k_m.gguf".to_string();
             healed = true;
-            let _ = meerkat::append_memory(
+            let _ = mink::append_memory(
                 mem_path,
                 "global",
                 prompt,
@@ -4140,9 +4141,9 @@ async fn run_meerkat_turn(
                 "web_healed",
                 true,
             );
-            let _ = meerkat::append_replay(
+            let _ = mink::append_replay(
                 rep_path,
-                &meerkat::MeerkatReplayEntry {
+                &mink::MinkReplayEntry {
                     prompt: prompt.to_string(),
                     failed_draft: None,
                     verifier_error: Some("knowledge_gap".to_string()),
@@ -4156,7 +4157,7 @@ async fn run_meerkat_turn(
             );
         }
     } else if used_web {
-        let _ = meerkat::append_memory(
+        let _ = mink::append_memory(
             mem_path,
             "global",
             prompt,
@@ -4324,7 +4325,7 @@ async fn run_orca_xs_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
         .await?;
         web_query = orca_xs::parse_web_scout(&scout_raw, &prompt);
         if web_query.is_none()
-            && !meerkat::looks_like_code_task(&prompt, "")
+            && !mink::looks_like_code_task(&prompt, "")
             && prompt.trim_end().ends_with('?')
         {
             web_query = Some(prompt.clone());
@@ -4333,7 +4334,7 @@ async fn run_orca_xs_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
     let mut used_web = false;
     let web_ctx = if let Some(q) = web_query {
         println!("\x1b[1;36m[Orca XS]\x1b[0m Scouting web: {q}");
-        if let Some(snip) = meerkat::fetch_web_grounding(&q).await {
+        if let Some(snip) = mink::fetch_web_grounding(&q).await {
             used_web = true;
             format!("[Live Web Search Results]\n- {snip}\n\n")
         } else {
@@ -4367,7 +4368,7 @@ async fn run_orca_xs_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
     println!("\x1b[1;36m[Orca XS]\x1b[0m Step 2/4: Lead -> {chosen_pod}");
 
     // Optional 2-Pod Relay (reasoner 2-line plan -> specialist pod)
-    let use_relay = force_relay.unwrap_or_else(|| meerkat::looks_like_code_task(&prompt, ""))
+    let use_relay = force_relay.unwrap_or_else(|| mink::looks_like_code_task(&prompt, ""))
         && chosen_pod != "reasoner"
         && chosen_pod != "reasoning-think"
         && !asks_identity
@@ -4425,7 +4426,7 @@ async fn run_orca_xs_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
     }
 
     let should_verify =
-        force_verify.unwrap_or_else(|| meerkat::looks_like_code_task(&prompt, &draft));
+        force_verify.unwrap_or_else(|| mink::looks_like_code_task(&prompt, &draft));
 
     // 4. Anti-Hallucination Guard Pod (135M) — run when grounded by web or verifying code
     let mut grounded = true;
@@ -4817,7 +4818,7 @@ async fn run_orca_pack_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
     println!();
 
     let should_verify =
-        force_verify.unwrap_or_else(|| meerkat::looks_like_code_task(&prompt, &final_resp));
+        force_verify.unwrap_or_else(|| mink::looks_like_code_task(&prompt, &final_resp));
     let mut verified_opt = None;
     if should_verify {
         println!("\x1b[1;36m[Orca Pack]\x1b[0m Step 3/3: Verifying code...");
