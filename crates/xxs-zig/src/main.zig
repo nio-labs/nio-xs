@@ -821,49 +821,44 @@ pub fn main() !void {
             const lead_out = (try runInference(allocator, lead_path, user_prompt, 32, 0.0, repeat_penalty, true)).?;
             defer allocator.free(lead_out);
 
-            if (extractRoutePod(lead_out)) |pod| {
-                if (std.mem.eql(u8, pod, "reasoner")) {
-                    const reasoner_path = try resolveXxsPodPath(allocator, models_dir, "reasoner");
-                    defer allocator.free(reasoner_path);
-                    if (fileExists(reasoner_path)) {
-                        std.debug.print("[orca-xxs] routed -> reasoner -> general\n", .{});
-                        const plan = (try runInference(allocator, reasoner_path, effective_prompt, max_tokens, temp, repeat_penalty, true)).?;
-                        defer allocator.free(plan);
+            const pod = extractRoutePod(lead_out) orelse "general";
+            if (std.mem.eql(u8, pod, "reasoner")) {
+                const reasoner_path = try resolveXxsPodPath(allocator, models_dir, "reasoner");
+                defer allocator.free(reasoner_path);
+                if (fileExists(reasoner_path)) {
+                    std.debug.print("[orca-xxs] routed -> reasoner -> general\n", .{});
+                    const plan = (try runInference(allocator, reasoner_path, effective_prompt, max_tokens, temp, repeat_penalty, true)).?;
+                    defer allocator.free(plan);
 
-                        const general_path = try resolveXxsPodPath(allocator, models_dir, "general");
-                        defer allocator.free(general_path);
-                        if (fileExists(general_path)) {
-                            const handoff_prompt = try std.fmt.allocPrint(
-                                allocator,
-                                "Request: {s}\n\nPlan:\n{s}\n\nProvide a clear, concise final answer following the plan.",
-                                .{ effective_prompt, plan },
-                            );
-                            defer allocator.free(handoff_prompt);
-                            _ = try runInference(allocator, general_path, handoff_prompt, max_tokens, temp, repeat_penalty, false);
-                        } else {
-                            const stdout = std.io.getStdOut().writer();
-                            try stdout.writeAll(plan);
-                            try stdout.writeByte('\n');
-                        }
-                        return;
+                    const general_path = try resolveXxsPodPath(allocator, models_dir, "general");
+                    defer allocator.free(general_path);
+                    if (fileExists(general_path)) {
+                        const handoff_prompt = try std.fmt.allocPrint(
+                            allocator,
+                            "Request: {s}\n\nPlan:\n{s}\n\nProvide a clear, concise final answer following the plan.",
+                            .{ effective_prompt, plan },
+                        );
+                        defer allocator.free(handoff_prompt);
+                        _ = try runInference(allocator, general_path, handoff_prompt, max_tokens, temp, repeat_penalty, false);
+                    } else {
+                        const stdout = std.io.getStdOut().writer();
+                        try stdout.writeAll(plan);
+                        try stdout.writeByte('\n');
                     }
+                    return;
                 }
+            }
 
-                const pod_path = try resolveXxsPodPath(allocator, models_dir, pod);
-                defer allocator.free(pod_path);
-                if (fileExists(pod_path)) {
-                    std.debug.print("[orca-xxs] routed -> {s}\n", .{pod});
-                    _ = try runInference(allocator, pod_path, effective_prompt, max_tokens, temp, repeat_penalty, false);
-                } else {
-                    const base_path = try ensureModelFile(allocator, models_dir, "orca-xxs-70m-q8_0.gguf");
-                    defer allocator.free(base_path);
-                    std.debug.print("[orca-xxs] routed -> {s} (pod not installed; using orca-xxs-70m-q8_0.gguf)\n", .{pod});
-                    _ = try runInference(allocator, base_path, effective_prompt, max_tokens, temp, repeat_penalty, false);
-                }
+            const pod_path = try resolveXxsPodPath(allocator, models_dir, pod);
+            defer allocator.free(pod_path);
+            if (fileExists(pod_path)) {
+                std.debug.print("[orca-xxs] routed -> {s}\n", .{pod});
+                _ = try runInference(allocator, pod_path, effective_prompt, max_tokens, temp, repeat_penalty, false);
             } else {
-                const stdout = std.io.getStdOut().writer();
-                try stdout.writeAll(lead_out);
-                try stdout.writeByte('\n');
+                const base_path = try ensureModelFile(allocator, models_dir, "orca-xxs-70m-q8_0.gguf");
+                defer allocator.free(base_path);
+                std.debug.print("[orca-xxs] routed -> {s} (pod not installed; using orca-xxs-70m-q8_0.gguf)\n", .{pod});
+                _ = try runInference(allocator, base_path, effective_prompt, max_tokens, temp, repeat_penalty, false);
             }
             return;
         }

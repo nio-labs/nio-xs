@@ -968,13 +968,11 @@ impl AstEngine {
             ],
             "fox" | "nio-fox" => &[
                 "fox.3b-q4km.gguf",
-                "tiger.3b-q4km.gguf",
                 "fox.vmicrolm-mentor.gguf",
                 "nio-fox.3b-q4km.gguf",
             ],
             "rabbit" | "nio-rabbit" => &[
                 "rabbit.3b-q4km.gguf",
-                "tiger.3b-q4km.gguf",
                 "rabbit.vmicrolm-detective.gguf",
                 "nio-rabbit.3b-q4km.gguf",
             ],
@@ -1000,7 +998,6 @@ impl AstEngine {
                 "nio-manta.Q4_0.gguf",
                 "niomanta_int8.onnx",
                 "nio-manta.onnx",
-                "nio-ray-ast.Q4_0.gguf",
             ],
             "cuda" | "nio-cuda" => &[
                 "nio-cuda-ast.Q4_0.gguf",
