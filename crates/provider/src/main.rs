@@ -2409,6 +2409,9 @@ Environment: NIOXS_LISTEN (127.0.0.1:7460), NIOXS_DEVICE (auto|cpu|gpu), NIOXS_D
                 | "hydra-ultra",
         )
     ) {
+        return Err("nioxs hydra has been removed; use 'nioxs orca', 'nioxs orca-xs', or 'nioxs orca-xxs' instead.".into());
+    }
+    if false {
         let cmd = arg.as_deref().unwrap_or("hydra");
         let raw_args: Vec<String> = std::env::args().skip(2).collect();
         if raw_args.is_empty() {
@@ -3265,7 +3268,7 @@ Environment: NIOXS_LISTEN (127.0.0.1:7460), NIOXS_DEVICE (auto|cpu|gpu), NIOXS_D
         return nioxs_provider::mcp::run_stdio_server().map_err(|e| e.into());
     }
     if arg.is_some() && arg.as_deref() != Some("serve") {
-        return Err("unknown command; expected 'nioxs serve', 'nioxs pull', 'nioxs viper', 'nioxs skate', 'nioxs manta', 'nioxs beluga', 'nioxs blue', 'nioxs cheetah', 'nioxs tiger', 'nioxs fox', 'nioxs rabbit', 'nioxs fin', 'nioxs hydra', 'nioxs mcp', 'nioxs init', 'nioxs undo', or 'nioxs history'".into());
+        return Err("unknown command; expected 'nioxs serve', 'nioxs pull', 'nioxs orca', 'nioxs orca-xs', 'nioxs orca-xxs', 'nioxs viper', 'nioxs skate', 'nioxs manta', 'nioxs beluga', 'nioxs blue', 'nioxs cheetah', 'nioxs tiger', 'nioxs fox', 'nioxs rabbit', 'nioxs fin', 'nioxs mcp', 'nioxs init', 'nioxs undo', or 'nioxs history'".into());
     }
 
     let mut server_device_pref = nioxs_engine::DevicePreference::Auto;
