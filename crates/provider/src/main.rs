@@ -4301,7 +4301,10 @@ async fn run_orca_xs_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
 
     let scout_path = orca_xs::pod_gguf_path(&orca_dir, "web-scout");
     let guard_path = orca_xs::pod_gguf_path(&orca_dir, "guard");
-    let reason_path = orca_xs::pod_gguf_path(&orca_dir, "reasoning-think");
+    let reason_path = {
+        let r = orca_xs::pod_gguf_path(&orca_dir, "reasoner");
+        if r.is_file() { r } else { orca_xs::pod_gguf_path(&orca_dir, "reasoning-think") }
+    };
     if !lead_path.is_file() {
         return Err(anyhow::anyhow!(
             "Could not locate Orca XS GGUFs in {}",
@@ -4377,8 +4380,9 @@ async fn run_orca_xs_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
     };
     println!("\x1b[1;36m[Orca XS]\x1b[0m Step 2/4: Lead -> {chosen_pod}");
 
-    // Optional 2-Pod Relay (reasoning-think 2-line plan -> specialist pod)
+    // Optional 2-Pod Relay (reasoner 2-line plan -> specialist pod)
     let use_relay = force_relay.unwrap_or_else(|| meerkat::looks_like_code_task(&prompt, ""))
+        && chosen_pod != "reasoner"
         && chosen_pod != "reasoning-think"
         && !asks_identity
         && reason_path.is_file();

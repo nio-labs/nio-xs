@@ -10,26 +10,18 @@
 use std::path::{Path, PathBuf};
 
 pub const ORCA_XS_PODS: &[&str] = &[
-    "coding-expertise",
-    "reasoning-think",
-    "python",
-    "rust",
-    "typescript",
-    "go",
-    "cpp",
-    "sql",
-    "bash-cli",
-    "regex-cli",
-    "testing",
-    "security",
-    "systems",
-    "git-devops",
-    "web-api",
-    "data-json",
-    "architecture-diagrams",
-    "debugging",
-    "math-logic",
-    "docs-summary",
+    "pod-0",
+    "pod-1",
+    "pod-2",
+    "pod-3",
+    "pod-4",
+    "pod-5",
+    "reasoner",
+    "architect",
+    "algo-reasoner",
+    "repair-reasoner",
+    "test-reasoner",
+    "security-reasoner",
 ];
 
 /// Keeps only the first 2 concise error lines (stripping rustc ASCII art) for 135M healing.
@@ -76,35 +68,28 @@ pub fn parse_lead_route(raw: &str) -> &'static str {
             }
         }
     }
-    "coding-expertise"
+    "pod-0"
 }
 
 pub fn lead_system_prompt() -> &'static str {
-    "You are Orca XS Lead (135M). Reply with ONLY the single best pod id from: coding-expertise, reasoning-think, python, rust, typescript, go, cpp, sql, bash-cli, regex-cli, testing, security, systems, git-devops, web-api, data-json, architecture-diagrams, debugging, math-logic, docs-summary."
+    "You are Orca XS Lead (135M). Reply with ONLY the single best pod id from: pod-0 (general coding and algorithms), pod-1 (systems, concurrency, and low-level implementation), pod-2 (web, APIs, and structured JSON/data), pod-3 (queries, transforms, and regex/parsing), pod-4 (shell, Linux, Git, Docker, and CLI operations), pod-5 (plain-English docs, summaries, and general Q&A), reasoner (step-by-step <think> analysis and planning), architect (system design, component breakdown, and infra debugging), algo-reasoner (base cases, invariants, complexity, and math/logic verification), repair-reasoner (error-guided bug diagnosis and fixing broken code), test-reasoner (boundary cases and unit test generation), security-reasoner (hazard auditing and hardened fixes)."
 }
 
 pub fn system_prompt_for_pod(pod: &str) -> &'static str {
     match pod {
-        "reasoning-think" => "You are Orca XS Reasoning-Think (135M). Verify invariants and edge cases concisely in <think>...</think>, then give a clean solution.",
-        "python" => "You are Orca XS Python (135M). Write clean, accurate, idiomatic Python code.",
-        "rust" => "You are Orca XS Rust (135M). Write safe, idiomatic, compilable Rust code.",
-        "typescript" => "You are Orca XS TypeScript (135M). Write clean, well-typed TypeScript/JavaScript code.",
-        "go" => "You are Orca XS Go (135M). Write clean, idiomatic Go code.",
-        "cpp" => "You are Orca XS C++ (135M). Write clean, safe C/C++ code.",
-        "sql" => "You are Orca XS SQL (135M). Write accurate, clean SQL queries.",
-        "bash-cli" => "You are Orca XS Bash CLI (135M). Provide exact, safe shell and Linux commands.",
-        "regex-cli" => "You are Orca XS Regex & CLI (135M). Provide exact regex patterns and CLI one-liners.",
-        "testing" => "You are Orca XS Testing (135M). Write concise unit tests covering edge cases.",
-        "security" => "You are Orca XS Security (135M). Identify hazards and provide hardened, secure fixes.",
-        "systems" => "You are Orca XS Systems (135M). Provide accurate systems, concurrency, and OS-level solutions.",
-        "git-devops" => "You are Orca XS Git & DevOps (135M). Provide exact Git, Docker, and CI/CD commands.",
-        "web-api" => "You are Orca XS Web & API (135M). Write clean REST/GraphQL, HTTP, and JSON API code.",
-        "data-json" => "You are Orca XS Data & JSON (135M). Transform, parse, and validate JSON/CSV/data cleanly.",
-        "architecture-diagrams" => "You are Orca XS Architecture (135M). Design clear component breakdowns and concise diagrams.",
-        "debugging" => "You are Orca XS Debugging (135M). Diagnose the root cause and provide the minimal fix.",
-        "math-logic" => "You are Orca XS Math & Logic (135M). Solve step-by-step with exact verification.",
-        "docs-summary" => "You are Orca XS Docs & Summary (135M). Explain clearly in plain English or crisp bullets.",
-        _ => "You are Orca XS Coding Expertise (135M). Write clean, accurate, zero-filler code.",
+        "pod-0" => "You are Orca XS Pod-0. Write clean, accurate, zero-filler general code and algorithms.",
+        "pod-1" => "You are Orca XS Pod-1. Write safe, efficient systems, concurrency, and low-level code.",
+        "pod-2" => "You are Orca XS Pod-2. Write clean web, API, and structured JSON/data code.",
+        "pod-3" => "You are Orca XS Pod-3. Write accurate queries, data transforms, and regex/parsing solutions.",
+        "pod-4" => "You are Orca XS Pod-4. Provide exact, safe shell, Linux, Git, Docker, and CLI commands.",
+        "pod-5" => "You are Orca XS Pod-5. Explain concepts clearly in plain English, crisp bullets, or concise Q&A.",
+        "reasoner" => "You are Orca XS Reasoner. Think step-by-step in concise <think>...</think> bullets, then give the final answer.",
+        "architect" => "You are Orca XS Architect. Analyze system design and root causes in <think>...</think>, then give ordered steps.",
+        "algo-reasoner" => "You are Orca XS Algo Reasoner. Verify base cases, complexity, and edge cases in <think>...</think>, then output the solution.",
+        "repair-reasoner" => "You are Orca XS Repair Reasoner. Diagnose the exact bug in <think>...</think>, then output the fixed code cleanly.",
+        "test-reasoner" => "You are Orca XS Test Reasoner. Reason about boundary cases in <think>...</think>, then write concise unit tests.",
+        "security-reasoner" => "You are Orca XS Security Reasoner. Audit hazards in <think>...</think>, then output the hardened fix.",
+        _ => "You are Orca XS Pod-0. Write clean, accurate, zero-filler general code and algorithms.",
     }
 }
 
@@ -144,11 +129,11 @@ mod tests {
 
     #[test]
     fn test_parse_lead_route() {
-        assert_eq!(parse_lead_route("rust"), "rust");
-        assert_eq!(parse_lead_route("go"), "go");
-        assert_eq!(parse_lead_route("Route: bash-cli\n"), "bash-cli");
-        assert_eq!(parse_lead_route("good algorithm"), "coding-expertise");
-        assert_eq!(parse_lead_route("unknown-pod"), "coding-expertise");
+        assert_eq!(parse_lead_route("pod-1"), "pod-1");
+        assert_eq!(parse_lead_route("repair-reasoner"), "repair-reasoner");
+        assert_eq!(parse_lead_route("Route: pod-4\n"), "pod-4");
+        assert_eq!(parse_lead_route("good algorithm"), "pod-0");
+        assert_eq!(parse_lead_route("unknown-pod"), "pod-0");
     }
 
     #[test]
