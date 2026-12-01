@@ -672,7 +672,7 @@ pub fn default_manifest() -> Vec<ModelArtifactEntry> {
             "mink-xs-builder",
             "Mink XS Builder (135M)",
             "mink-xs-builder-135m-q4_k_m.gguf",
-            "fcec7637d4b4a55e4c1c6bfd58ab914f0263eb11b1112542214dc85852caf519",
+            "70c1c8ada833e58e8635a252c5d2e02728e7daa49e0989ca4eba9dfb2f82b9da",
             105_454_016,
         ),
         orca_xs_entry("orca-xs-lead", "Orca XS lead (135M)", "orca-xs-lead-135m-q4_k_m.gguf", "4808d5955f331e677ca2d0726ec52294a1f6d414d1dd0f6b9f6d6942f9c7d0fd", 105_454_016),
