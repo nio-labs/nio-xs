@@ -3722,7 +3722,7 @@ async fn run_mink_turn(
     let wave1_domains = mink::list_wave1_domains(active_tier_prefix);
     let mut selected_lora: Option<(String, std::path::PathBuf)> = None;
     let mut reusable_engine: Option<(std::path::PathBuf, nioxs_engine::AstEngine)> = None;
-    if (auto_need_code || opts.use_builder) && !wave1_domains.is_empty() && scout_path.is_file() {
+    if !wave1_domains.is_empty() && scout_path.is_file() {
         let domain_list: Vec<&str> = wave1_domains.iter().map(|(d, _)| d.as_str()).collect();
         let cls_model = if opts.use_baby && builder_path.is_file() {
             builder_path.to_path_buf()
@@ -3741,10 +3741,12 @@ async fn run_mink_turn(
             while let Some(c) = d_rx.recv().await {
                 verdict.push_str(&c);
             }
-            if let Some((d, p)) = mink::match_wave1_domain(&wave1_domains, &verdict) {
+            if let Some((d, p)) = mink::match_wave1_domain(&wave1_domains, &verdict)
+                .or_else(|| mink::infer_mink_domain(&wave1_domains, &prompt))
+            {
                 selected_lora = Some((d.clone(), p.clone()));
                 if opts.verbose {
-                    println!("\x1b[1;35m[Mink LoRA]\x1b[0m Selected Wave 1 adapter: {d}");
+                    println!("\x1b[1;35m[Mink LoRA]\x1b[0m Selected adapter: {d}");
                 }
             }
         }

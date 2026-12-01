@@ -449,12 +449,20 @@ pub async fn execute_tool(name: &str, arg: &str) -> String {
     }
 }
 
-/// Discovers installed Wave 1 LoRA adapter directories for a given tier prefix (e.g. `tiny-builder-135m`).
+/// Discovers installed Wave 1 & Wave 2 LoRA adapter directories for a given tier prefix.
 pub fn list_wave1_domains(tier_prefix: &str) -> Vec<(String, PathBuf)> {
+    let models_loras = nioxs_artifacts::resolve_models_dir().join("wave1_loras");
     let base = nioxs_home_dir().join("loras");
     let mut found = Vec::new();
-    let prefix = format!("{tier_prefix}.");
-    for dir in [base.join("wave1"), base] {
+    let prefixes: Vec<String> = if tier_prefix == "tiny-builder-135m" {
+        vec![
+            "tiny-builder-135m.".to_string(),
+            "mink-xs-builder-135m.".to_string(),
+        ]
+    } else {
+        vec![format!("{tier_prefix}.")]
+    };
+    for dir in [models_loras, base.join("wave1"), base] {
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
         };
@@ -464,7 +472,7 @@ pub fn list_wave1_domains(tier_prefix: &str) -> Vec<(String, PathBuf)> {
                 continue;
             }
             if let Some(name) = p.file_name().and_then(|s| s.to_str()) {
-                if let Some(domain) = name.strip_prefix(&prefix) {
+                if let Some(domain) = prefixes.iter().find_map(|pfx| name.strip_prefix(pfx)) {
                     if !found.iter().any(|(d, _): &(String, PathBuf)| d == domain) {
                         found.push((domain.to_string(), p));
                     }
@@ -476,72 +484,157 @@ pub fn list_wave1_domains(tier_prefix: &str) -> Vec<(String, PathBuf)> {
     found
 }
 
-/// Picks the best Wave 1 LoRA path matching the Scout's domain verdict.
+/// Picks the best Wave 1/2 LoRA path matching the Scout's domain verdict.
 pub fn match_wave1_domain<'a>(
     domains: &'a [(String, PathBuf)],
     verdict: &str,
 ) -> Option<&'a (String, PathBuf)> {
     let low = verdict.trim().to_ascii_lowercase();
+    let tokens: Vec<&str> = low
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
+        .filter(|t| !t.is_empty())
+        .collect();
     domains
         .iter()
         .find(|(d, _)| low.contains(d.as_str()))
         .or_else(|| {
             domains.iter().find(|(d, _)| {
                 d.split('-')
-                    .any(|part| part.len() >= 3 && low.contains(part))
+                    .any(|part| tokens.contains(&part) || (part.len() >= 3 && low.contains(part)))
             })
         })
 }
 
-/// Pulls Wave 1 LoRA adapters for Mink tiers from GitHub Releases.
+/// Deterministic fallback domain matcher when the 135M router returns NONE or misses.
+pub fn infer_mink_domain<'a>(
+    domains: &'a [(String, PathBuf)],
+    prompt: &str,
+) -> Option<&'a (String, PathBuf)> {
+    let p = prompt.to_ascii_lowercase();
+    let rules: &[(&str, &[&str])] = &[
+        ("go-concurrency", &["golang", "goroutine", "go function", " in go", "go channel"]),
+        ("sql-postgres", &["postgresql", "postgres", "sql query", "select ", "join "]),
+        ("rust-cargo", &["rust", "cargo", "tokio", "borrow checker"]),
+        ("python-async", &["python", "asyncio", "pytest", "fastapi", "pandas"]),
+        ("typescript-node", &["typescript", "node.js", "nodejs", "interface "]),
+        ("cpp-c", &["c++", "cpp", "std::", "cmake"]),
+        ("java-kotlin", &["java ", "kotlin", "spring boot"]),
+        ("csharp-dotnet", &["c#", "csharp", ".net", "dotnet"]),
+        ("bash-linux", &["bash", "shell script", "systemd", "chmod"]),
+        ("swift-ios", &["swift", "swiftui", "xcode"]),
+        ("php-laravel", &["php", "laravel"]),
+        ("ruby-rails", &["ruby", "rails"]),
+        ("dart-flutter", &["dart", "flutter"]),
+        ("scala-jvm", &["scala", "akka"]),
+        ("r-stats", &["ggplot", "r language", "anova", "dataframe in r"]),
+        ("lua-scripting", &["lua", "neovim"]),
+        ("html-css", &["html", "css", "flexbox", "tailwind"]),
+        ("haskell-fp", &["haskell", "monad", "ghci"]),
+        ("elixir-otp", &["elixir", "genserver", "phoenix"]),
+        ("perl-regex", &["perl"]),
+        ("git-workflow", &["git ", "rebase", "squash", "cherry-pick", "bisect"]),
+        ("regex-text", &["regex", "regular expression", "sed ", "awk "]),
+        ("docs-summary", &["summarize", "readme", "changelog"]),
+        ("math-logic", &["prove ", "discrete math", "algebra", "equation"]),
+        ("writing-edit", &["grammar", "rewrite", "polite email"]),
+        ("brainstorm-plan", &["pros and cons", "pros/cons", "checklist", "brainstorm"]),
+        ("explain-concepts", &["explain ", "in simple terms", "what is "]),
+    ];
+    for (slug, cues) in rules {
+        if cues.iter().any(|c| p.contains(c)) {
+            if let Some(found) = domains.iter().find(|(d, _)| d == slug) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
+/// Pulls Wave 1A, Wave 1B, and Wave 2 LoRA adapters for Mink tiers from GitHub Releases.
 pub async fn pull_wave1_loras(tier: &str) -> anyhow::Result<()> {
-    let (release_tag, dest_subdir, prefix, names): (&str, &str, &str, &[&str]) = match tier {
-        "mink-xs" => (
-            "v0.6.5",
-            "wave1_loras",
-            "tiny-builder-135m",
-            &[
-                "rust-cargo",
-                "python-async",
-                "typescript-node",
-                "cpp-c",
-                "java-kotlin",
-                "csharp-dotnet",
-                "bash-linux",
-                "swift-ios",
-                "php-laravel",
-            ],
-        ),
+    let packs: &[(&str, &str, &str, &[&str])] = match tier {
+        "mink-xs" => &[
+            (
+                "v0.6.5",
+                "wave1_loras",
+                "tiny-builder-135m",
+                &[
+                    "rust-cargo",
+                    "python-async",
+                    "typescript-node",
+                    "cpp-c",
+                    "java-kotlin",
+                    "csharp-dotnet",
+                    "bash-linux",
+                    "swift-ios",
+                    "php-laravel",
+                ],
+            ),
+            (
+                "v0.9.5",
+                "wave1_loras",
+                "tiny-builder-135m",
+                &[
+                    "go-concurrency",
+                    "sql-postgres",
+                    "ruby-rails",
+                    "dart-flutter",
+                    "scala-jvm",
+                    "r-stats",
+                    "lua-scripting",
+                    "html-css",
+                    "haskell-fp",
+                    "elixir-otp",
+                    "perl-regex",
+                ],
+            ),
+            (
+                "v0.9.4",
+                "wave1_loras",
+                "mink-xs-builder-135m",
+                &[
+                    "general-qa",
+                    "math-logic",
+                    "writing-edit",
+                    "docs-summary",
+                    "explain-concepts",
+                    "brainstorm-plan",
+                    "regex-text",
+                    "git-workflow",
+                ],
+            ),
+        ],
         _ => return Ok(()),
     };
 
-    let dest_dir = nioxs_artifacts::resolve_models_dir().join(dest_subdir);
-    fs::create_dir_all(&dest_dir)?;
     let client = reqwest::Client::new();
-
-    for name in names {
-        let folder = format!("{prefix}.{name}");
-        if dest_dir.join(&folder).is_dir() {
-            continue;
-        }
-        let archive_name = format!("{folder}.tar.gz");
-        let url = format!(
-            "https://github.com/nio-labs/nio-xs-models/releases/download/{release_tag}/{archive_name}"
-        );
-        println!("Pulling Mink Wave 1 LoRA {archive_name} ({release_tag})...");
-        let resp = client.get(&url).send().await?.error_for_status()?;
-        let bytes = resp.bytes().await?;
-        let tmp_tar = dest_dir.join(&archive_name);
-        fs::write(&tmp_tar, &bytes)?;
-        let status = std::process::Command::new("tar")
-            .args(["-xzf"])
-            .arg(&tmp_tar)
-            .arg("-C")
-            .arg(&dest_dir)
-            .status()?;
-        let _ = fs::remove_file(&tmp_tar);
-        if !status.success() {
-            anyhow::bail!("Failed to extract {archive_name}");
+    for (release_tag, dest_subdir, prefix, names) in packs {
+        let dest_dir = nioxs_artifacts::resolve_models_dir().join(dest_subdir);
+        fs::create_dir_all(&dest_dir)?;
+        for name in *names {
+            let folder = format!("{prefix}.{name}");
+            if dest_dir.join(&folder).is_dir() {
+                continue;
+            }
+            let archive_name = format!("{folder}.tar.gz");
+            let url = format!(
+                "https://github.com/nio-labs/nio-xs-models/releases/download/{release_tag}/{archive_name}"
+            );
+            println!("Pulling Mink LoRA {archive_name} ({release_tag})...");
+            let resp = client.get(&url).send().await?.error_for_status()?;
+            let bytes = resp.bytes().await?;
+            let tmp_tar = dest_dir.join(&archive_name);
+            fs::write(&tmp_tar, &bytes)?;
+            let status = std::process::Command::new("tar")
+                .args(["-xzf"])
+                .arg(&tmp_tar)
+                .arg("-C")
+                .arg(&dest_dir)
+                .status()?;
+            let _ = fs::remove_file(&tmp_tar);
+            if !status.success() {
+                anyhow::bail!("Failed to extract {archive_name}");
+            }
         }
     }
     Ok(())
