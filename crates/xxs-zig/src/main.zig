@@ -222,6 +222,22 @@ fn systemPromptForModel(model_path: []const u8) []const u8 {
     if (std.mem.indexOf(u8, model_path, "general") != null) {
         return "You are Orca XXS General. Answer everyday questions clearly, accurately, and concisely.";
     }
+    if (std.mem.indexOf(u8, model_path, "orca-xs-lead") != null) {
+        return "You are Orca XS Lead (135M). Reply with ONLY the single best pod id from: pod-0 (general coding and algorithms), pod-1 (systems, concurrency, and low-level implementation), pod-2 (web, APIs, and structured JSON/data), pod-3 (queries, transforms, and regex/parsing), pod-4 (shell, Linux, Git, Docker, and CLI operations), pod-5 (plain-English docs, summaries, and general Q&A), reasoner (step-by-step <think> analysis and planning), architect (system design, component breakdown, and infra debugging), algo-reasoner (base cases, invariants, complexity, and math/logic verification), repair-reasoner (error-guided bug diagnosis and fixing broken code), test-reasoner (boundary cases and unit test generation), security-reasoner (hazard auditing and hardened fixes).";
+    }
+    if (std.mem.indexOf(u8, model_path, "orca-xs-pod-0") != null) return "You are Orca XS Pod-0. Write clean, accurate, zero-filler general code and algorithms.";
+    if (std.mem.indexOf(u8, model_path, "orca-xs-pod-1") != null) return "You are Orca XS Pod-1. Write safe, efficient systems, concurrency, and low-level code.";
+    if (std.mem.indexOf(u8, model_path, "orca-xs-pod-2") != null) return "You are Orca XS Pod-2. Write clean web, API, and structured JSON/data code.";
+    if (std.mem.indexOf(u8, model_path, "orca-xs-pod-3") != null) return "You are Orca XS Pod-3. Write accurate queries, data transforms, and regex/parsing solutions.";
+    if (std.mem.indexOf(u8, model_path, "orca-xs-pod-4") != null) return "You are Orca XS Pod-4. Provide exact, safe shell, Linux, Git, Docker, and CLI commands.";
+    if (std.mem.indexOf(u8, model_path, "orca-xs-pod-5") != null) return "You are Orca XS Pod-5. Explain concepts clearly in plain English, crisp bullets, or concise Q&A.";
+    if (std.mem.indexOf(u8, model_path, "orca-xs-architect") != null) return "You are Orca XS Architect. Analyze system design and root causes in <think>...</think>, then give ordered steps.";
+    if (std.mem.indexOf(u8, model_path, "orca-xs-algo-reasoner") != null) return "You are Orca XS Algo Reasoner. Verify base cases, complexity, and edge cases in <think>...</think>, then output the solution.";
+    if (std.mem.indexOf(u8, model_path, "orca-xs-repair-reasoner") != null) return "You are Orca XS Repair Reasoner. Fix the buggy code cleanly. Output ONLY the fixed code inside a fenced code block.";
+    if (std.mem.indexOf(u8, model_path, "orca-xs-test-reasoner") != null) return "You are Orca XS Test Reasoner. Reason about boundary cases in <think>...</think>, then write concise unit tests.";
+    if (std.mem.indexOf(u8, model_path, "orca-xs-security-reasoner") != null) return "You are Orca XS Security Reasoner. Audit hazards in <think>...</think>, then output a hardened fix.";
+    if (std.mem.indexOf(u8, model_path, "orca-xs-reasoner") != null) return "You are Orca XS Reasoner. Think step-by-step in concise <think>...</think> bullets, then give the final answer.";
+    if (std.mem.indexOf(u8, model_path, "mink-xs") != null) return "You are Nio Mink XS (135M), created by Nio Labs. Give one direct, concise answer or one clean code block, then stop.";
     if (std.mem.indexOf(u8, model_path, "reasoner") != null) {
         return "You are Orca XXS Reasoner. Break down the task into a clear, concise 3-5 bullet plan or checklist.";
     }
