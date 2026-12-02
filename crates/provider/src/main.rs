@@ -4448,9 +4448,31 @@ async fn run_orca_xs_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
         )
         .await?;
         web_query = orca_xs::parse_web_scout(&scout_raw, &prompt);
+        let trimmed_l = lower_q.trim();
+        let is_conceptual_qa = [
+            "what is ",
+            "what are ",
+            "who is ",
+            "who are ",
+            "where is ",
+            "when was ",
+            "why is ",
+            "why does ",
+            "how does ",
+            "how do ",
+            "explain ",
+            "define ",
+            "describe ",
+            "tell me about ",
+        ]
+        .iter()
+        .any(|pfx| trimmed_l.starts_with(pfx))
+            && !["write ", "implement ", "create ", "build ", "fix ", "code ", "script ", "function "]
+                .iter()
+                .any(|v| trimmed_l.contains(v));
         if web_query.is_none()
             && !mink::looks_like_code_task(&prompt, "")
-            && prompt.trim_end().ends_with('?')
+            && (prompt.trim_end().ends_with('?') || is_conceptual_qa)
         {
             web_query = Some(prompt.clone());
         }
