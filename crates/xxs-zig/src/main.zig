@@ -130,7 +130,7 @@ fn printUsage() void {
         \\  --folio <name>      Folio LoRA for owl / owl-xs (default: encyclopedia)
         \\  --update, -u        Re-download latest models/LoRAs from GitHub Releases
         \\  --web               Enable lightweight DuckDuckGo Web Scout snippet grounding
-        \\  -n, --max-tokens N  Max tokens to generate (default: 256)
+        \\  -n, --max-tokens N  Max tokens to generate (default: 512)
         \\  --temp <f>          Sampling temperature (default: 0.1 for orca-xxs, 0.35 otherwise)
         \\
     , .{});
@@ -899,7 +899,7 @@ pub fn main() !void {
     var use_web = false;
     var use_verify = false;
     var max_retries: usize = 4;
-    var max_tokens: usize = 256;
+    var max_tokens: usize = 512;
     var explicit_temp: ?f32 = null;
     var prompt_parts = std.ArrayList([]const u8).init(allocator);
     defer prompt_parts.deinit();

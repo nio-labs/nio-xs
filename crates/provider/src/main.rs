@@ -3382,7 +3382,7 @@ async fn run_mink_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
             "--xs" => {
                 opts.use_baby = true;
                 opts.use_xs = true;
-                opts.max_tokens = opts.max_tokens.min(384);
+                opts.max_tokens = opts.max_tokens.min(512);
             }
             "--chat" | "-i" => chat_mode = true,
             "--builder" => opts.use_builder = true,
@@ -4528,7 +4528,7 @@ async fn run_orca_xs_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
         nioxs_engine::AstEngine::from_paths(active_pod_path, tokenizer_path.to_path_buf());
     pod_engine.set_device_preference(device_pref);
     let mut rx = pod_engine
-        .generate_stream(pod_prompt, max_tokens.min(384), 0.10, 0.90)
+        .generate_stream(pod_prompt, max_tokens.min(512), 0.10, 0.90)
         .await?;
     let mut draft = String::new();
     while let Some(c) = rx.recv().await {
@@ -4632,7 +4632,7 @@ async fn run_orca_xs_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
             );
             h_engine.set_device_preference(device_pref);
             let mut h_rx = h_engine
-                .generate_stream(heal_prompt, max_tokens.min(384), heal_temp, 0.90)
+                .generate_stream(heal_prompt, max_tokens.min(512), heal_temp, 0.90)
                 .await?;
             final_resp.clear();
             while let Some(c) = h_rx.recv().await {
