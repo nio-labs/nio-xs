@@ -684,7 +684,19 @@ pub fn default_manifest() -> Vec<ModelArtifactEntry> {
             "70c1c8ada833e58e8635a252c5d2e02728e7daa49e0989ca4eba9dfb2f82b9da",
             105_454_016,
         ),
-        orca_xs_entry("orca-xs-lead", "Orca XS lead (135M)", "orca-xs-lead-135m-q4_k_m.gguf", "4808d5955f331e677ca2d0726ec52294a1f6d414d1dd0f6b9f6d6942f9c7d0fd", 105_454_016),
+        orca_xs_v092_entry("orca-xs-lead", "Orca XS lead (135M)", "orca-xs-lead-135m-q4_k_m.gguf", "4c9aaeafaab53cbfa47f220669390e83ffc9cea4badca1f7f04ccdf460f494a0"),
+        orca_xs_v092_entry("orca-xs-pod-0", "Orca XS pod-0 (135M)", "orca-xs-pod-0-135m-q4_k_m.gguf", "672bf41b0834949a5e88fa0e7afb2b483a2940a5b1de6d135490e2dc5c9a6b1d"),
+        orca_xs_v092_entry("orca-xs-pod-1", "Orca XS pod-1 (135M)", "orca-xs-pod-1-135m-q4_k_m.gguf", "ff0de92bd05209fa5d7952ad87c12772f6b40ee5432ef018b07772edda6e10b8"),
+        orca_xs_v092_entry("orca-xs-pod-2", "Orca XS pod-2 (135M)", "orca-xs-pod-2-135m-q4_k_m.gguf", "17ff51771e797a29ff410357793a6f97523407c16446b9a8d993e3dd1cbaee22"),
+        orca_xs_v092_entry("orca-xs-pod-3", "Orca XS pod-3 (135M)", "orca-xs-pod-3-135m-q4_k_m.gguf", "5d421e230771c80964287db7da682bc712ace4a995990afbb89b7ef4eda44ea0"),
+        orca_xs_v092_entry("orca-xs-pod-4", "Orca XS pod-4 (135M)", "orca-xs-pod-4-135m-q4_k_m.gguf", "39b0e368bbc455b465d396e4193c40b44d3fed1fee40cf5553e8b831b573a800"),
+        orca_xs_v092_entry("orca-xs-pod-5", "Orca XS pod-5 (135M)", "orca-xs-pod-5-135m-q4_k_m.gguf", "4e8b36738d83f6d96496bbc1e0addc1e7989f250ef8010a0f476eaf6941ade58"),
+        orca_xs_v092_entry("orca-xs-architect", "Orca XS architect (135M)", "orca-xs-architect-135m-q4_k_m.gguf", "9c2a57e3c598c148b864cc423cde79cc468843a3e155ff442db4d9fed36daf0f"),
+        orca_xs_v092_entry("orca-xs-reasoner", "Orca XS reasoner (135M)", "orca-xs-reasoner-135m-q4_k_m.gguf", "9bf97e1bc95ecf3d1d52d8cab6b5940ead1f40623b3ec98733125b21c8c2e6c1"),
+        orca_xs_v092_entry("orca-xs-algo-reasoner", "Orca XS algo-reasoner (135M)", "orca-xs-algo-reasoner-135m-q4_k_m.gguf", "5973cbf96dd99d179f3151256ac210ba16a53dad1097ee1096d5bf2711ca42d5"),
+        orca_xs_v092_entry("orca-xs-repair-reasoner", "Orca XS repair-reasoner (135M)", "orca-xs-repair-reasoner-135m-q4_k_m.gguf", "3e3d7ee2be4f87f3ca7b175068da658a63bed2a86f0b5b69e63c25b4a0be8e0c"),
+        orca_xs_v092_entry("orca-xs-security-reasoner", "Orca XS security-reasoner (135M)", "orca-xs-security-reasoner-135m-q4_k_m.gguf", "e24bceed42d32a75f558bbe197e86df368aff10c82a3ee80cde85418ed011e29"),
+        orca_xs_v092_entry("orca-xs-test-reasoner", "Orca XS test-reasoner (135M)", "orca-xs-test-reasoner-135m-q4_k_m.gguf", "335c6797157d8a29d8d2689a26170fd4d07a619351eebb34a92e149dc36af0ba"),
         orca_xs_entry("orca-xs-web-scout", "Orca XS web-scout (135M)", "orca-xs-web-scout-135m-q4_k_m.gguf", "7b92ac6f35173c93e9add042a1532bfae112d2c92c74b64efd06a86ae38bcc39", 105_454_016),
         orca_xs_entry("orca-xs-guard", "Orca XS guard (135M)", "orca-xs-guard-135m-q4_k_m.gguf", "92c0369dbdf80e6372de2cb05d27b3ed6261c98c29396b6c263ee60ee32b2d24", 105_454_016),
         orca_xs_entry("orca-xs-reasoning-think", "Orca XS reasoning-think (135M)", "orca-xs-reasoning-think-135m-q4_k_m.gguf", "78bbe7e1dfedfb43e54ae920af69eab313466f38e4d0554fb2657285a222491b", 105_454_016),
@@ -708,6 +720,31 @@ pub fn default_manifest() -> Vec<ModelArtifactEntry> {
         orca_xs_entry("orca-xs-docs-summary", "Orca XS docs-summary (135M)", "orca-xs-docs-summary-135m-q4_k_m.gguf", "c27a460bce0a4576babe522bd25fb26329e93975e9fafb9f262ad3b47780d4e5", 105_454_016),
         orca_xs_entry("orca-xs-coding-expertise", "Orca XS coding-expertise (135M)", "orca-xs-coding-expertise-135m-q4_k_m.gguf", "2956b9a8483c25ee7c3144963ea7324a62291db7e6611bd71f0777a6b13dc1bf", 105_454_016),
     ]
+}
+
+fn orca_xs_v092_entry(
+    model_id: &str,
+    brand_name: &str,
+    filename: &str,
+    sha256: &str,
+) -> ModelArtifactEntry {
+    ModelArtifactEntry {
+        model_id: model_id.into(),
+        brand_name: brand_name.into(),
+        base_model: "HuggingFaceTB/SmolLM2-135M-Instruct (30L, Q4_K_M)".into(),
+        filename: filename.into(),
+        download_url: format!(
+            "https://github.com/nio-labs/nio-xs-models/releases/download/v0.9.2/{filename}"
+        ),
+        sha256: sha256.into(),
+        size_bytes: 105_454_176,
+        tokenizer: Some(ModelTokenizerArtifact {
+            filename: "orca-xs-tokenizer.json".into(),
+            download_url: "https://github.com/nio-labs/nio-xs-models/releases/download/v0.7.0/orca-xs-tokenizer.json".into(),
+            sha256: "9ca9acddb6525a194ec8ac7a87f24fbba7232a9a15ffa1af0c1224fcd888e47c".into(),
+            size_bytes: 2_104_556,
+        }),
+    }
 }
 
 fn orca_xs_entry(
@@ -1573,7 +1610,7 @@ mod tests {
             ),
         ];
         let manifest = default_manifest();
-        assert_eq!(manifest.len(), expected.len() + 80);
+        assert_eq!(manifest.len(), expected.len() + 93);
         for (id, sha256, size_bytes, url) in expected {
             let entry =
                 get_manifest_entry(id).unwrap_or_else(|| panic!("missing manifest entry for {id}"));
@@ -1656,7 +1693,7 @@ mod tests {
     #[test]
     fn test_manifest_contains_all_models() {
         let manifest = default_manifest();
-        assert_eq!(manifest.len(), 91);
+        assert_eq!(manifest.len(), 104);
         for id in [
             MODEL_VIPER,
             MODEL_SKATE,
