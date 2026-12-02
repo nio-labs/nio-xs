@@ -513,6 +513,9 @@ fn runInference(
         } else {
             try stdout.writeAll(tok_buf.items);
         }
+        if (!capture_only and fence_count >= 2 and std.mem.indexOf(u8, model_path, "mink-xs") != null) {
+            break;
+        }
         token = next_tok;
     }
 
