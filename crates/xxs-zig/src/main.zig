@@ -959,7 +959,8 @@ pub fn main() !void {
     defer allocator.free(models_dir);
     checkModelUpgradePrompt(allocator, models_dir);
     const is_orca_xxs = if (subcmd) |sc| std.mem.eql(u8, sc, "orca-xxs") else false;
-    const temp: f32 = explicit_temp orelse (if (is_orca_xxs) @as(f32, 0.1) else @as(f32, 0.35));
+    const is_orca_xs = if (subcmd) |sc| std.mem.eql(u8, sc, "orca-xs") else false;
+    const temp: f32 = explicit_temp orelse (if (is_orca_xxs or is_orca_xs) @as(f32, 0.1) else @as(f32, 0.35));
     const repeat_penalty: f32 = if (is_orca_xxs) 1.18 else 1.15;
 
     const active_retries: usize = if (use_verify) max_retries else 0;

@@ -4397,6 +4397,7 @@ async fn run_orca_xs_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
 
     let scout_path = orca_xs::pod_gguf_path(&orca_dir, "web-scout");
     let guard_path = orca_xs::pod_gguf_path(&orca_dir, "guard");
+    let repair_path = orca_xs::pod_gguf_path(&orca_dir, "repair-reasoner");
     let reason_path = {
         let r = orca_xs::pod_gguf_path(&orca_dir, "reasoner");
         if r.is_file() { r } else { orca_xs::pod_gguf_path(&orca_dir, "reasoning-think") }
@@ -4527,7 +4528,7 @@ async fn run_orca_xs_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
         nioxs_engine::AstEngine::from_paths(active_pod_path, tokenizer_path.to_path_buf());
     pod_engine.set_device_preference(device_pref);
     let mut rx = pod_engine
-        .generate_stream(pod_prompt, max_tokens, 0.25, 0.90)
+        .generate_stream(pod_prompt, max_tokens.min(384), 0.10, 0.90)
         .await?;
     let mut draft = String::new();
     while let Some(c) = rx.recv().await {
@@ -4590,7 +4591,12 @@ async fn run_orca_xs_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
         }
     }
 
-    if !asks_identity && (!grounded || verify_err.is_some()) && reason_path.is_file() {
+    let (heal_model_path, heal_pod_name) = if verify_err.is_some() && repair_path.is_file() {
+        (&repair_path, "repair-reasoner")
+    } else {
+        (&reason_path, "reasoner")
+    };
+    if !asks_identity && (!grounded || verify_err.is_some()) && heal_model_path.is_file() {
         let total_rounds = max_retries.max(1);
         for round in 1..=total_rounds {
             let issue = verify_err
@@ -4601,7 +4607,7 @@ async fn run_orca_xs_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
             let fresh_restart =
                 round > total_rounds.div_ceil(2) || (total_rounds >= 2 && round == 2);
             println!(
-                "\x1b[1;33m[Orca XS Heal {round}/{total_rounds}{}]\x1b[0m Refining via reasoning-think (135M): {issue}",
+                "\x1b[1;33m[Orca XS Heal {round}/{total_rounds}{}]\x1b[0m Refining via {heal_pod_name} (135M): {issue}",
                 if fresh_restart { " fresh-restart" } else { "" }
             );
             let heal_user = if fresh_restart {
@@ -4611,27 +4617,28 @@ async fn run_orca_xs_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
             } else {
                 format!("{web_ctx}Task: {prompt}\n\nIssue flagged: {issue}\nFix concisely.")
             };
+            let heal_sys = orca_xs::system_prompt_for_pod(heal_pod_name);
             let heal_prompt = format!(
-                "<|im_start|>system\nYou are Orca XS 'reasoning-think' Pod (135M). Write a 2-line <think>...</think> checklist, then a concise corrected answer.<|im_end|>\n<|im_start|>user\n{heal_user}<|im_end|>\n<|im_start|>assistant\n"
+                "<|im_start|>system\n{heal_sys}<|im_end|>\n<|im_start|>user\n{heal_user}<|im_end|>\n<|im_start|>assistant\n"
             );
             let heal_temp = if fresh_restart {
-                (0.35 + 0.05 * ((round - 1) as f64)).min(0.70)
+                (0.25 + 0.05 * ((round - 1) as f64)).min(0.55)
             } else {
-                (0.20 + 0.05 * ((round - 1) as f64)).min(0.50)
+                (0.15 + 0.05 * ((round - 1) as f64)).min(0.40)
             };
             let mut h_engine = nioxs_engine::AstEngine::from_paths(
-                reason_path.clone(),
+                heal_model_path.clone(),
                 tokenizer_path.to_path_buf(),
             );
             h_engine.set_device_preference(device_pref);
             let mut h_rx = h_engine
-                .generate_stream(heal_prompt, max_tokens, heal_temp, 0.90)
+                .generate_stream(heal_prompt, max_tokens.min(384), heal_temp, 0.90)
                 .await?;
             final_resp.clear();
             while let Some(c) = h_rx.recv().await {
                 final_resp.push_str(&c);
             }
-            final_pod = "reasoning-think".to_string();
+            final_pod = heal_pod_name.to_string();
             healed = true;
             if should_verify {
                 let (ok2, err2) = verify_orca_with_mode(&final_resp, "code");
