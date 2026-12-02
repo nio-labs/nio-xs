@@ -3840,7 +3840,12 @@ async fn run_mink_turn(
         } else {
             "1.5B Builder"
         };
-        println!("\x1b[1;36m[Mink Scout]\x1b[0m Coding task detected -> routing to {b_label}...");
+        let reason_label = if mink::looks_like_code_task(prompt, "") {
+            "Coding task detected"
+        } else {
+            "Complex query detected"
+        };
+        println!("\x1b[1;36m[Mink Scout]\x1b[0m {reason_label} -> routing to {b_label}...");
         let _ = std::io::Write::flush(&mut std::io::stdout());
     }
     let initial_path = if opts.use_baby
@@ -3947,9 +3952,9 @@ async fn run_mink_turn(
     let mut full_resp = String::new();
     let hide_tool_xml = tools_enabled && !opts.verbose;
     let stop_after_first_fence = opts.use_xs && auto_need_code;
+    let mut streamed_bytes: usize = 0;
     while let Some(chunk) = rx.recv().await {
         if stop_after_first_fence {
-            let prev_len = full_resp.len();
             full_resp.push_str(&chunk);
             if full_resp.matches("```").count() >= 2 {
                 if let Some(first) = full_resp.find("```") {
@@ -3958,26 +3963,35 @@ async fn run_mink_turn(
                         full_resp.truncate(cut);
                     }
                 }
-                if !hide_tool_xml && full_resp.len() > prev_len {
-                    flow.push(&full_resp[prev_len..]);
+                if !hide_tool_xml && full_resp.len() > streamed_bytes {
+                    flow.push(&full_resp[streamed_bytes..]);
+                    streamed_bytes = full_resp.len();
                 }
                 break;
             }
-            if !hide_tool_xml {
-                flow.push(&chunk);
-            }
         } else {
             full_resp.push_str(&chunk);
-            if !hide_tool_xml {
-                flow.push(&chunk);
+        }
+        if !hide_tool_xml {
+            let trimmed = full_resp.trim_start();
+            let may_be_search =
+                trimmed.is_empty() || ("[SEARCH]".starts_with(trimmed) && trimmed.len() <= 8);
+            if !may_be_search && full_resp.len() > streamed_bytes {
+                flow.push(&full_resp[streamed_bytes..]);
+                streamed_bytes = full_resp.len();
             }
         }
     }
-    if hide_tool_xml && mink::extract_tool_call(&full_resp).is_none() {
-        flow.push(&full_resp);
+    let is_search_ctrl = full_resp.trim() == "[SEARCH]";
+    if !is_search_ctrl {
+        if hide_tool_xml && mink::extract_tool_call(&full_resp).is_none() {
+            flow.push(&full_resp);
+        } else if !hide_tool_xml && full_resp.len() > streamed_bytes {
+            flow.push(&full_resp[streamed_bytes..]);
+        }
     }
     flow.finish();
-    if !hide_tool_xml || mink::extract_tool_call(&full_resp).is_none() {
+    if !is_search_ctrl && (!hide_tool_xml || mink::extract_tool_call(&full_resp).is_none()) {
         println!();
     }
 
