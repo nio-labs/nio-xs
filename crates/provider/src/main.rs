@@ -3382,6 +3382,7 @@ async fn run_mink_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
             "--xs" => {
                 opts.use_baby = true;
                 opts.use_xs = true;
+                opts.max_tokens = opts.max_tokens.min(384);
             }
             "--chat" | "-i" => chat_mode = true,
             "--builder" => opts.use_builder = true,
@@ -3877,7 +3878,7 @@ async fn run_mink_turn(
         "You are Nio Mink S (vMicroLM-Reflex), created by Nio Labs. Output clean, accurate code."
             .to_string()
     } else if opts.use_xs {
-        "You are Nio Mink XS (135M edge companion), created by Nio Labs. Be natural, concise, and helpful for chat, Q&A, and simple scripts. Always follow [Identity] and [Known User Facts] directly.".to_string()
+        "You are Nio Mink XS (135M edge companion), created by Nio Labs. Give one direct, concise answer or one clean code block, then stop. Always follow [Identity] and [Known User Facts] directly.".to_string()
     } else if opts.use_baby {
         if let Some((ref dom, _)) = selected_lora {
             format!(
@@ -5146,22 +5147,30 @@ fn verify_orca_code(resp: &str) -> (bool, String) {
         let Some(end) = code_start.find("```") else {
             break;
         };
-        if lang.is_empty() {
-            if tag.contains("python") || tag == "py" {
-                lang = "python";
-            } else if tag.contains("rust") || tag == "rs" {
-                lang = "rust";
-            } else if tag == "js" || tag == "javascript" {
-                lang = "js";
-            } else if tag == "ts" || tag == "typescript" {
-                lang = "ts";
-            } else if tag == "sh" || tag == "bash" || tag == "zsh" {
-                lang = "bash";
-            } else if tag == "go" || tag == "golang" {
-                lang = "go";
-            }
+        let tag_lang = if tag.contains("python") || tag == "py" {
+            "python"
+        } else if tag.contains("rust") || tag == "rs" {
+            "rust"
+        } else if tag == "js" || tag == "javascript" {
+            "js"
+        } else if tag == "ts" || tag == "typescript" {
+            "ts"
+        } else if tag == "sh" || tag == "bash" || tag == "zsh" {
+            "bash"
+        } else if tag == "go" || tag == "golang" {
+            "go"
+        } else {
+            ""
+        };
+        if lang.is_empty() && !tag_lang.is_empty() {
+            lang = tag_lang;
         }
-        blocks.push(code_start[..end].to_string());
+        // Only collect blocks matching the detected language (skip untagged Output:/Example: blocks).
+        if !tag_lang.is_empty() && tag_lang == lang {
+            blocks.push(code_start[..end].to_string());
+        } else if tag.is_empty() && !lang.is_empty() && blocks.is_empty() {
+            blocks.push(code_start[..end].to_string());
+        }
         rest = &code_start[end + 3..];
     }
     if blocks.is_empty() || lang.is_empty() {
