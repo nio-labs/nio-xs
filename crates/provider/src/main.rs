@@ -4435,6 +4435,28 @@ async fn run_orca_xs_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
     } else {
         None
     };
+    let trimmed_l = lower_q.trim();
+    let is_conceptual_qa = [
+        "what is ",
+        "what are ",
+        "who is ",
+        "who are ",
+        "where is ",
+        "when was ",
+        "why is ",
+        "why does ",
+        "how does ",
+        "how do ",
+        "explain ",
+        "define ",
+        "describe ",
+        "tell me about ",
+    ]
+    .iter()
+    .any(|pfx| trimmed_l.starts_with(pfx))
+        && !["write ", "implement ", "create ", "build ", "fix ", "code ", "script ", "function "]
+            .iter()
+            .any(|v| trimmed_l.contains(v));
     if web_query.is_none() && !asks_identity && scout_path.is_file() {
         println!("\x1b[1;36m[Orca XS]\x1b[0m Step 1/4: Web Scout...");
         let scout_raw = run_orca_xs_one(
@@ -4448,28 +4470,6 @@ async fn run_orca_xs_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
         )
         .await?;
         web_query = orca_xs::parse_web_scout(&scout_raw, &prompt);
-        let trimmed_l = lower_q.trim();
-        let is_conceptual_qa = [
-            "what is ",
-            "what are ",
-            "who is ",
-            "who are ",
-            "where is ",
-            "when was ",
-            "why is ",
-            "why does ",
-            "how does ",
-            "how do ",
-            "explain ",
-            "define ",
-            "describe ",
-            "tell me about ",
-        ]
-        .iter()
-        .any(|pfx| trimmed_l.starts_with(pfx))
-            && !["write ", "implement ", "create ", "build ", "fix ", "code ", "script ", "function "]
-                .iter()
-                .any(|v| trimmed_l.contains(v));
         if web_query.is_none()
             && !mink::looks_like_code_task(&prompt, "")
             && (prompt.trim_end().ends_with('?') || is_conceptual_qa)
@@ -4512,7 +4512,7 @@ async fn run_orca_xs_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
         let mut routed = orca_xs::parse_lead_route(&route_raw).to_string();
         // pod-0 is a pure-code pod; if Web Scout already classified this as a factual/conceptual query,
         // hand it to pod-5 (Q&A/docs) instead of pod-0.
-        if routed == "pod-0" && used_web {
+        if routed == "pod-0" && (used_web || is_conceptual_qa) {
             routed = "pod-5".to_string();
         }
         routed
