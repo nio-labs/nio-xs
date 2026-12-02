@@ -3915,7 +3915,13 @@ async fn run_mink_turn(
         "<|im_start|>system\n{sys}<|im_end|>\n{history_chatml}<|im_start|>user\n{user_msg}<|im_end|>\n<|im_start|>assistant\n"
     );
 
-    let temp = if think_enabled { 0.20 } else { 0.30 };
+    let temp = if opts.use_xs {
+        0.10
+    } else if think_enabled {
+        0.20
+    } else {
+        0.30
+    };
     let t0 = std::time::Instant::now();
     let mut engine = match reusable_engine {
         Some((p, eng)) if p == initial_path => eng,
@@ -3940,10 +3946,31 @@ async fn run_mink_turn(
     flow.set_show_think_tags(true);
     let mut full_resp = String::new();
     let hide_tool_xml = tools_enabled && !opts.verbose;
+    let stop_after_first_fence = opts.use_xs && auto_need_code;
     while let Some(chunk) = rx.recv().await {
-        full_resp.push_str(&chunk);
-        if !hide_tool_xml {
-            flow.push(&chunk);
+        if stop_after_first_fence {
+            let prev_len = full_resp.len();
+            full_resp.push_str(&chunk);
+            if full_resp.matches("```").count() >= 2 {
+                if let Some(first) = full_resp.find("```") {
+                    if let Some(rel_second) = full_resp[first + 3..].find("```") {
+                        let cut = first + 3 + rel_second + 3;
+                        full_resp.truncate(cut);
+                    }
+                }
+                if !hide_tool_xml && full_resp.len() > prev_len {
+                    flow.push(&full_resp[prev_len..]);
+                }
+                break;
+            }
+            if !hide_tool_xml {
+                flow.push(&chunk);
+            }
+        } else {
+            full_resp.push_str(&chunk);
+            if !hide_tool_xml {
+                flow.push(&chunk);
+            }
         }
     }
     if hide_tool_xml && mink::extract_tool_call(&full_resp).is_none() {
