@@ -4331,7 +4331,7 @@ async fn run_orca_xs_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
     let mut force_relay: Option<bool> = None;
     let mut verbose = false;
     let mut flow_mode = FlowMode::Token;
-    let mut max_tokens: usize = 512;
+    let mut max_tokens: usize = 1024;
     let mut max_retries: usize = 3;
     let mut device_pref = nioxs_engine::DevicePreference::Auto;
     let mut prompt_parts = Vec::new();
