@@ -4487,7 +4487,13 @@ async fn run_orca_xs_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
             0.0,
         )
         .await?;
-        orca_xs::parse_lead_route(&route_raw).to_string()
+        let mut routed = orca_xs::parse_lead_route(&route_raw).to_string();
+        // pod-0 is a pure-code pod; if Web Scout already classified this as a factual/conceptual query,
+        // hand it to pod-5 (Q&A/docs) instead of pod-0.
+        if routed == "pod-0" && used_web {
+            routed = "pod-5".to_string();
+        }
+        routed
     };
     println!("\x1b[1;36m[Orca XS]\x1b[0m Step 2/4: Lead -> {chosen_pod}");
 
