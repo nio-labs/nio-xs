@@ -530,19 +530,7 @@ impl PhraseBuffer {
             }
         }
 
-        let should_flush = self.buffer.contains('\n')
-            || self.buffer.contains("```")
-            || self.buffer.contains('>')
-            || self.word_count >= 4
-            || (self.buffer.len() >= 32
-                && (self.buffer.ends_with(' ') || self.buffer.ends_with('\t')))
-            || self.buffer.ends_with(". ")
-            || self.buffer.ends_with("! ")
-            || self.buffer.ends_with("? ")
-            || (self.word_count >= 3
-                && (self.buffer.ends_with(": ") || self.buffer.ends_with(", ")));
-
-        if should_flush && !self.buffer.is_empty() {
+        if !self.buffer.is_empty() {
             let to_send = std::mem::take(&mut self.buffer);
             self.word_count = 0;
             tx.blocking_send(to_send).is_ok()
@@ -2568,11 +2556,11 @@ mod tests {
         .join()
         .unwrap();
 
-        let chunk1 = rx.blocking_recv().expect("Should flush on 4 words");
-        assert_eq!(chunk1, "Hello world from NioXS");
+        let chunk1 = rx.blocking_recv().expect("Should flush first token immediately");
+        assert_eq!(chunk1, "Hello");
 
-        let chunk2 = rx.blocking_recv().expect("Should flush tail");
-        assert_eq!(chunk2, " tail");
+        let chunk2 = rx.blocking_recv().expect("Should flush second token immediately");
+        assert_eq!(chunk2, " world");
     }
 
     #[test]

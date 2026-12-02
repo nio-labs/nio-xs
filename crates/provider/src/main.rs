@@ -4530,10 +4530,15 @@ async fn run_orca_xs_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
     let mut rx = pod_engine
         .generate_stream(pod_prompt, max_tokens, 0.10, 0.90)
         .await?;
+    let mut draft_flow = StreamFlow::new(flow_mode);
+    draft_flow.set_show_think_tags(true);
     let mut draft = String::new();
     while let Some(c) = rx.recv().await {
         draft.push_str(&c);
+        draft_flow.push(&c);
     }
+    draft_flow.finish();
+    println!();
 
     let should_verify =
         force_verify.unwrap_or_else(|| mink::looks_like_code_task(&prompt, &draft));
@@ -4653,11 +4658,13 @@ async fn run_orca_xs_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
         }
     }
 
-    let mut flow = StreamFlow::new(flow_mode);
-    flow.set_show_think_tags(true);
-    flow.push(&final_resp);
-    flow.finish();
-    println!();
+    if healed {
+        let mut flow = StreamFlow::new(flow_mode);
+        flow.set_show_think_tags(true);
+        flow.push(&final_resp);
+        flow.finish();
+        println!();
+    }
 
     if verbose {
         println!(
