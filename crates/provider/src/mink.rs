@@ -637,7 +637,7 @@ pub async fn pull_wave1_loras(tier: &str, force_update: bool) -> anyhow::Result<
         _ => return Ok(()),
     };
 
-    let client = reqwest::Client::new();
+    let mut pending = Vec::new();
     for (release_tag, dest_subdir, prefix, names) in packs {
         let dest_dir = nioxs_artifacts::resolve_models_dir().join(dest_subdir);
         fs::create_dir_all(&dest_dir)?;
@@ -646,27 +646,45 @@ pub async fn pull_wave1_loras(tier: &str, force_update: bool) -> anyhow::Result<
             if !force_update && dest_dir.join(&folder).is_dir() {
                 continue;
             }
-            let archive_name = format!("{folder}.tar.gz");
-            let url = format!(
-                "https://github.com/nio-labs/nio-xs-models/releases/download/{release_tag}/{archive_name}"
-            );
-            println!("Pulling Mink LoRA {archive_name} ({release_tag})...");
-            let resp = client.get(&url).send().await?.error_for_status()?;
-            let bytes = resp.bytes().await?;
-            let tmp_tar = dest_dir.join(&archive_name);
-            fs::write(&tmp_tar, &bytes)?;
-            let status = std::process::Command::new("tar")
-                .args(["-xzf"])
-                .arg(&tmp_tar)
-                .arg("-C")
-                .arg(&dest_dir)
-                .status()?;
-            let _ = fs::remove_file(&tmp_tar);
-            if !status.success() {
-                anyhow::bail!("Failed to extract {archive_name}");
-            }
+            pending.push((*release_tag, dest_dir.clone(), folder));
         }
     }
+    if pending.is_empty() {
+        return Ok(());
+    }
+
+    let client = reqwest::Client::new();
+    let total = pending.len();
+    for (idx, (release_tag, dest_dir, folder)) in pending.into_iter().enumerate() {
+        let archive_name = format!("{folder}.tar.gz");
+        let url = format!(
+            "https://github.com/nio-labs/nio-xs-models/releases/download/{release_tag}/{archive_name}"
+        );
+        print!(
+            "\r\x1b[2KPulling Mink LoRAs [{}/{}] {} ({})...",
+            idx + 1,
+            total,
+            archive_name,
+            release_tag
+        );
+        let _ = std::io::stdout().flush();
+        let resp = client.get(&url).send().await?.error_for_status()?;
+        let bytes = resp.bytes().await?;
+        let tmp_tar = dest_dir.join(&archive_name);
+        fs::write(&tmp_tar, &bytes)?;
+        let status = std::process::Command::new("tar")
+            .args(["-xzf"])
+            .arg(&tmp_tar)
+            .arg("-C")
+            .arg(&dest_dir)
+            .status()?;
+        let _ = fs::remove_file(&tmp_tar);
+        if !status.success() {
+            println!();
+            anyhow::bail!("Failed to extract {archive_name}");
+        }
+    }
+    println!("\r\x1b[2KPulled {total} Mink LoRAs.");
     Ok(())
 }
 
