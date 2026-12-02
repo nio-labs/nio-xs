@@ -128,6 +128,7 @@ fn printUsage() void {
         \\  --pod <name>        Explicit pod name (orca-xxs / orca-xs)
         \\  --lora <domain>     Wave 1 LoRA domain for mink / mink-xs
         \\  --folio <name>      Folio LoRA for owl / owl-xs (default: encyclopedia)
+        \\  --update, -u        Re-download latest models/LoRAs from GitHub Releases
         \\  --web               Enable lightweight DuckDuckGo Web Scout snippet grounding
         \\  -n, --max-tokens N  Max tokens to generate (default: 256)
         \\  --temp <f>          Sampling temperature (default: 0.1 for orca-xxs, 0.35 otherwise)
@@ -591,11 +592,13 @@ fn fetchWebGrounding(allocator: std.mem.Allocator, query: []const u8) ?[]u8 {
     return allocator.dupe(u8, cut) catch null;
 }
 
+var force_update_models: bool = false;
+
 fn ensureModelFile(allocator: std.mem.Allocator, models_dir: []const u8, filename: []const u8) ![]u8 {
     const dest_path = try std.fs.path.join(allocator, &.{ models_dir, filename });
-    if (fileExists(dest_path)) return dest_path;
+    if (!force_update_models and fileExists(dest_path)) return dest_path;
 
-    std.debug.print("[nioxxs] auto-pulling {s}...\n", .{filename});
+    std.debug.print("[nioxxs] {s} {s}...\n", .{ if (force_update_models) "updating" else "auto-pulling", filename });
     const tags: []const []const u8 = if (std.mem.startsWith(u8, filename, "orca-xxs-"))
         &.{ "v0.9.1", "v0.9.0" }
     else
@@ -629,7 +632,7 @@ fn ensureLoraDir(
     const dest_dir = try std.fs.path.join(allocator, &.{ dest_parent, folder });
     const adapter_path = try std.fs.path.join(allocator, &.{ dest_dir, "adapter_model.safetensors" });
     defer allocator.free(adapter_path);
-    if (fileExists(adapter_path)) return dest_dir;
+    if (!force_update_models and fileExists(adapter_path)) return dest_dir;
 
     const archive_name = try std.fmt.allocPrint(allocator, "{s}.tar.gz", .{folder});
     defer allocator.free(archive_name);
@@ -661,6 +664,55 @@ fn ensureLoraDir(
     if (fileExists(adapter_path)) return dest_dir;
     allocator.free(dest_dir);
     return null;
+}
+
+fn checkModelUpgradePrompt(allocator: std.mem.Allocator, models_dir: []const u8) void {
+    if (force_update_models or !std.posix.isatty(std.io.getStdIn().handle)) return;
+
+    const stamp_path = std.fs.path.join(allocator, &.{ models_dir, ".latest_release" }) catch return;
+    defer allocator.free(stamp_path);
+
+    const installed: []u8 = std.fs.cwd().readFileAlloc(allocator, stamp_path, 128) catch
+        (allocator.dupe(u8, "") catch return);
+    defer allocator.free(installed);
+    const installed_trim = std.mem.trim(u8, installed, " \t\r\n");
+
+    var child = std.process.Child.init(
+        &.{ "curl", "-fsSL", "--max-time", "2", "https://api.github.com/repos/nio-labs/nio-xs-models/releases/latest" },
+        allocator,
+    );
+    child.stdout_behavior = .Pipe;
+    child.stderr_behavior = .Ignore;
+    child.spawn() catch return;
+    const body = child.stdout.?.readToEndAlloc(allocator, 256 * 1024) catch {
+        _ = child.wait() catch {};
+        return;
+    };
+    defer allocator.free(body);
+    _ = child.wait() catch {};
+
+    const key = "\"tag_name\":\"";
+    const k_idx = std.mem.indexOf(u8, body, key) orelse return;
+    const after = body[k_idx + key.len ..];
+    const q_idx = std.mem.indexOfScalar(u8, after, '"') orelse return;
+    const latest_tag = after[0..q_idx];
+    if (latest_tag.len == 0 or std.mem.eql(u8, installed_trim, latest_tag)) return;
+
+    if (installed_trim.len == 0) {
+        std.fs.cwd().writeFile(.{ .sub_path = stamp_path, .data = latest_tag }) catch {};
+        return;
+    }
+
+    std.debug.print("[nioxxs] Model update available: {s} (installed: {s}). Upgrade? [y/N]: ", .{ latest_tag, installed_trim });
+    var buf: [16]u8 = undefined;
+    const line = std.io.getStdIn().reader().readUntilDelimiterOrEof(&buf, '\n') catch null;
+    if (line) |ans| {
+        const t = std.mem.trim(u8, ans, " \t\r\n");
+        if (t.len > 0 and (t[0] == 'y' or t[0] == 'Y')) {
+            force_update_models = true;
+            std.fs.cwd().writeFile(.{ .sub_path = stamp_path, .data = latest_tag }) catch {};
+        }
+    }
 }
 
 fn containsCaseInsensitive(haystack: []const u8, needle: []const u8) bool {
@@ -870,6 +922,8 @@ pub fn main() !void {
             explicit_folio = args[ai];
         } else if (std.mem.eql(u8, a, "--scout")) {
             use_scout = true;
+        } else if (std.mem.eql(u8, a, "--update") or std.mem.eql(u8, a, "-u")) {
+            force_update_models = true;
         } else if (std.mem.eql(u8, a, "--web")) {
             use_web = true;
         } else if (std.mem.eql(u8, a, "--verify")) {
@@ -903,6 +957,7 @@ pub fn main() !void {
 
     const models_dir = try getModelsDir(allocator);
     defer allocator.free(models_dir);
+    checkModelUpgradePrompt(allocator, models_dir);
     const is_orca_xxs = if (subcmd) |sc| std.mem.eql(u8, sc, "orca-xxs") else false;
     const temp: f32 = explicit_temp orelse (if (is_orca_xxs) @as(f32, 0.1) else @as(f32, 0.35));
     const repeat_penalty: f32 = if (is_orca_xxs) 1.18 else 1.15;

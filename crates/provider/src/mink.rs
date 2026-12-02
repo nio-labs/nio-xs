@@ -551,7 +551,7 @@ pub fn infer_mink_domain<'a>(
 }
 
 /// Pulls Wave 1A, Wave 1B, and Wave 2 LoRA adapters for Mink tiers from GitHub Releases.
-pub async fn pull_wave1_loras(tier: &str) -> anyhow::Result<()> {
+pub async fn pull_wave1_loras(tier: &str, force_update: bool) -> anyhow::Result<()> {
     let packs: &[(&str, &str, &str, &[&str])] = match tier {
         "mink-xs" => &[
             (
@@ -613,7 +613,7 @@ pub async fn pull_wave1_loras(tier: &str) -> anyhow::Result<()> {
         fs::create_dir_all(&dest_dir)?;
         for name in *names {
             let folder = format!("{prefix}.{name}");
-            if dest_dir.join(&folder).is_dir() {
+            if !force_update && dest_dir.join(&folder).is_dir() {
                 continue;
             }
             let archive_name = format!("{folder}.tar.gz");

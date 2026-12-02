@@ -907,7 +907,9 @@ Environment: NIOXS_LISTEN (127.0.0.1:7460), NIOXS_DEVICE (auto|cpu|gpu), NIOXS_D
         );
         return Ok(());
     }
-    if arg.as_deref() == Some("council") || arg.as_deref() == Some("update") {
+    if arg.as_deref() == Some("council")
+        || (arg.as_deref() == Some("update") && std::env::args().nth(2).is_none())
+    {
         let sub = if arg.as_deref() == Some("update") {
             "update".to_string()
         } else {
@@ -1028,17 +1030,36 @@ Environment: NIOXS_LISTEN (127.0.0.1:7460), NIOXS_DEVICE (auto|cpu|gpu), NIOXS_D
         println!("       nioxs update");
         return Ok(());
     }
-    if arg.as_deref() == Some("pull") {
-        let model_target = std::env::args().nth(2).unwrap_or_else(|| "all".into());
-        let auto_yes = std::env::args().any(|a| a == "-y" || a == "--yes");
+    if matches!(arg.as_deref(), Some("pull" | "update")) {
+        let is_update_cmd = arg.as_deref() == Some("update");
+        let pull_args: Vec<String> = std::env::args().skip(2).collect();
+        let auto_yes = pull_args.iter().any(|a| a == "-y" || a == "--yes");
+        let force_update = is_update_cmd
+            || pull_args
+                .iter()
+                .any(|a| a == "--update" || a == "-u" || a == "--force" || a == "-f");
+        let model_target = pull_args
+            .into_iter()
+            .find(|a| !a.starts_with('-'))
+            .unwrap_or_else(|| "all".into());
         let manifest = nioxs_artifacts::default_manifest();
+        let models_dir = nioxs_artifacts::resolve_models_dir();
         if model_target == "all" {
-            println!("Pulling all production MicroLM models...");
+            println!(
+                "{} all production MicroLM models...",
+                if force_update { "Updating" } else { "Pulling" }
+            );
             for entry in &manifest {
+                if force_update {
+                    let _ = std::fs::remove_file(models_dir.join(&entry.filename));
+                }
                 let _ = nioxs_artifacts::ensure_model_ready(&entry.model_id, None)
                     .map_err(|e| format!("Failed to download {}: {e}", entry.model_id))?;
             }
-            println!("✔ All production models downloaded and verified.");
+            println!(
+                "✔ All production models {} and verified.",
+                if force_update { "updated" } else { "downloaded" }
+            );
             return Ok(());
         }
         let lowered = model_target.trim().to_ascii_lowercase();
@@ -1106,15 +1127,18 @@ Environment: NIOXS_LISTEN (127.0.0.1:7460), NIOXS_DEVICE (auto|cpu|gpu), NIOXS_D
                 pod_entries.len()
             );
             for entry in pod_entries {
+                if force_update {
+                    let _ = std::fs::remove_file(models_dir.join(&entry.filename));
+                }
                 let _ = nioxs_artifacts::prompt_and_pull_if_needed(&entry.model_id, auto_yes)
                     .map_err(|e| format!("Failed to pull {}: {e}", entry.model_id))?;
             }
             if lowered.starts_with("mink") {
-                mink::pull_wave1_loras(&lowered)
+                mink::pull_wave1_loras(&lowered, force_update)
                     .await
                     .map_err(|e| format!("Failed to pull Mink Wave 1 LoRAs for {lowered}: {e}"))?;
             } else {
-                owl_xs::pull_lora_pack(&lowered)
+                owl_xs::pull_lora_pack(&lowered, force_update)
                     .await
                     .map_err(|e| format!("Failed to pull LoRAs for {lowered}: {e}"))?;
             }
@@ -1122,8 +1146,8 @@ Environment: NIOXS_LISTEN (127.0.0.1:7460), NIOXS_DEVICE (auto|cpu|gpu), NIOXS_D
             let manifest_url = format!(
                 "https://github.com/nio-labs/nio-xs-models/releases/download/{tag}/{manifest_name}"
             );
-            let manifest_dest = nioxs_artifacts::resolve_models_dir().join(manifest_name);
-            if !manifest_dest.exists() {
+            let manifest_dest = models_dir.join(manifest_name);
+            if force_update || !manifest_dest.exists() {
                 if let Ok(resp) = reqwest::get(&manifest_url).await {
                     if resp.status().is_success() {
                         if let Ok(bytes) = resp.bytes().await {
@@ -1162,10 +1186,65 @@ Environment: NIOXS_LISTEN (127.0.0.1:7460), NIOXS_DEVICE (auto|cpu|gpu), NIOXS_D
             "fin-raft" | "nio-fin-raft" => "fin-raft",
             other => other,
         };
+        if force_update {
+            if let Some(entry) = manifest.iter().find(|e| e.model_id == normalized) {
+                let _ = std::fs::remove_file(models_dir.join(&entry.filename));
+            }
+        }
         let path = nioxs_artifacts::prompt_and_pull_if_needed(normalized, auto_yes)
             .map_err(|e| format!("Failed to pull {normalized}: {e}"))?;
         println!("✔ Model '{normalized}' ready: {}", path.display());
         return Ok(());
+    }
+    if let Some(cmd) = arg.as_deref() {
+        let is_model_cmd = cmd.starts_with("orca")
+            || cmd.starts_with("mink")
+            || cmd.starts_with("owl")
+            || cmd.starts_with("fin")
+            || matches!(
+                cmd,
+                "viper" | "skate" | "manta" | "beluga" | "blue" | "tiger" | "fox" | "rabbit" | "cheetah" | "penguin"
+            );
+        if is_model_cmd && std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+            let models_dir = nioxs_artifacts::resolve_models_dir();
+            let stamp_path = models_dir.join(".latest_release");
+            let installed = std::fs::read_to_string(&stamp_path).unwrap_or_default();
+            let installed_trim = installed.trim();
+            if let Ok(client) = reqwest::Client::builder()
+                .user_agent("nioxs-updater/0.5")
+                .timeout(std::time::Duration::from_secs(2))
+                .build()
+                && let Ok(resp) = client
+                    .get("https://api.github.com/repos/nio-labs/nio-xs-models/releases/latest")
+                    .send()
+                    .await
+                && let Ok(json) = resp.json::<serde_json::Value>().await
+                && let Some(latest_tag) = json.get("tag_name").and_then(|v| v.as_str())
+                && !latest_tag.is_empty()
+                && installed_trim != latest_tag
+            {
+                if installed_trim.is_empty() {
+                    let _ = std::fs::create_dir_all(&models_dir);
+                    let _ = std::fs::write(&stamp_path, latest_tag);
+                } else {
+                    eprint!(
+                        "\x1b[1;33m[nioxs]\x1b[0m Model update available: {latest_tag} (installed: {installed_trim}). Upgrade? [y/N]: "
+                    );
+                    let mut ans = String::new();
+                    if std::io::stdin().read_line(&mut ans).is_ok() {
+                        let t = ans.trim();
+                        if t.eq_ignore_ascii_case("y") || t.eq_ignore_ascii_case("yes") {
+                            let _ = std::fs::write(&stamp_path, latest_tag);
+                            if let Ok(exe) = std::env::current_exe() {
+                                let _ = std::process::Command::new(exe)
+                                    .args(["pull", "--update", cmd, "-y"])
+                                    .status();
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
     if arg.as_deref() == Some("calibrate-head") {
         let raw_args: Vec<String> = std::env::args().skip(2).collect();

@@ -758,7 +758,7 @@ pub fn retrieve_atlas_core(models_dir: &Path, query: &str, top_k: usize) -> Opti
     Some(passages)
 }
 
-pub async fn pull_lora_pack(target: &str) -> Result<()> {
+pub async fn pull_lora_pack(target: &str, force_update: bool) -> Result<()> {
     let models_dir = nioxs_artifacts::resolve_models_dir();
     let (release_tag, dest_subdir, prefix, names): (&str, &str, &str, &[&str]) = match target {
         "owl" => (
@@ -796,7 +796,7 @@ pub async fn pull_lora_pack(target: &str) -> Result<()> {
 
     for name in names {
         let folder = format!("{prefix}.{name}");
-        if dest_dir.join(&folder).is_dir() {
+        if !force_update && dest_dir.join(&folder).is_dir() {
             continue;
         }
         let archive_name = format!("{folder}.tar.gz");
@@ -928,7 +928,7 @@ pub async fn run_owl_cli(is_xs: bool, args: Vec<String>) -> Result<()> {
     if lora_path.is_none() {
         let pack_name = if is_xs { "owl-xs" } else { "owl" };
         eprintln!("\x1b[1;36m[Owl]\x1b[0m Auto-pulling {pack_name} Folio LoRA pack...");
-        if let Err(e) = pull_lora_pack(pack_name).await {
+        if let Err(e) = pull_lora_pack(pack_name, false).await {
             eprintln!("\x1b[1;33m[Owl]\x1b[0m LoRA auto-pull warning: {e}");
         }
         lora_path = resolve_folio_lora(&models_dir, folio, is_xs);
