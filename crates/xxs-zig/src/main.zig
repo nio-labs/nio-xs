@@ -726,7 +726,7 @@ fn containsCaseInsensitive(haystack: []const u8, needle: []const u8) bool {
 
 fn detectMinkLora(prompt: []const u8) ?[]const u8 {
     if (containsCaseInsensitive(prompt, "rust") or containsCaseInsensitive(prompt, "cargo")) return "rust-cargo";
-    if (containsCaseInsensitive(prompt, "python") or containsCaseInsensitive(prompt, "async") or containsCaseInsensitive(prompt, "def ")) return "python-async";
+    if (containsCaseInsensitive(prompt, "asyncio") or containsCaseInsensitive(prompt, "aiohttp") or containsCaseInsensitive(prompt, "async def") or containsCaseInsensitive(prompt, "fastapi")) return "python-async";
     if (containsCaseInsensitive(prompt, "typescript") or containsCaseInsensitive(prompt, "node") or containsCaseInsensitive(prompt, "javascript")) return "typescript-node";
     if (containsCaseInsensitive(prompt, "c++") or containsCaseInsensitive(prompt, "cpp")) return "cpp-c";
     if (containsCaseInsensitive(prompt, "java") or containsCaseInsensitive(prompt, "kotlin")) return "java-kotlin";
@@ -1116,13 +1116,6 @@ pub fn main() !void {
         return;
     }
 
-    const model_name = if (use_scout)
-        "mink-xs-scout-135m-q4_k_m.gguf"
-    else
-        "mink-xs-builder-135m-q4_k_m.gguf";
-    const model_path = try ensureModelFile(allocator, models_dir, model_name);
-    defer allocator.free(model_path);
-
     var mink_lora_dir: ?[]u8 = null;
     defer if (mink_lora_dir) |ld| allocator.free(ld);
     if (!use_scout) {
@@ -1135,5 +1128,16 @@ pub fn main() !void {
             }
         }
     }
-    _ = try runInference(allocator, model_path, user_prompt, max_tokens, temp, repeat_penalty, false, mink_lora_dir);
+
+    // Wave 1 LoRAs were trained on the frozen SmolLM2-135M-Instruct base (mink-xs-scout);
+    // general Python/coding without a Wave 1 LoRA uses mink-xs-builder-135m.
+    const model_name = if (use_scout or mink_lora_dir != null)
+        "mink-xs-scout-135m-q4_k_m.gguf"
+    else
+        "mink-xs-builder-135m-q4_k_m.gguf";
+    const model_path = try ensureModelFile(allocator, models_dir, model_name);
+    defer allocator.free(model_path);
+
+    const mink_temp: f32 = if (explicit_temp) |t| t else 0.10;
+    _ = try runInference(allocator, model_path, user_prompt, max_tokens, mink_temp, repeat_penalty, false, mink_lora_dir);
 }
