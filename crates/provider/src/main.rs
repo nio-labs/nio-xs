@@ -3803,34 +3803,39 @@ async fn run_mink_turn(
     let mut selected_lora: Option<(String, std::path::PathBuf)> = None;
     let mut reusable_engine: Option<(std::path::PathBuf, nioxs_engine::AstEngine)> = None;
     if !wave1_domains.is_empty() && scout_path.is_file() {
-        let domain_list: Vec<&str> = wave1_domains.iter().map(|(d, _)| d.as_str()).collect();
-        let cls_model = if opts.use_baby && builder_path.is_file() {
-            builder_path.to_path_buf()
-        } else {
-            scout_path.to_path_buf()
-        };
-        let mut dom_eng =
-            nioxs_engine::AstEngine::from_paths(cls_model.clone(), tokenizer_path.to_path_buf());
-        dom_eng.set_device_preference(opts.device_pref);
-        let dom_prompt = format!(
-            "<|im_start|>system\nWhat programming language or domain is this? Reply with 1 word from: {} (or NONE).<|im_end|>\n<|im_start|>user\n{prompt}<|im_end|>\n<|im_start|>assistant\n",
-            domain_list.join(", ")
-        );
-        if let Ok(mut d_rx) = dom_eng.generate_stream(dom_prompt, 12, 0.0, 0.90).await {
-            let mut verdict = String::new();
-            while let Some(c) = d_rx.recv().await {
-                verdict.push_str(&c);
+        if let Some((d, p)) = mink::infer_mink_domain(&wave1_domains, &prompt) {
+            selected_lora = Some((d.clone(), p.clone()));
+            if opts.verbose {
+                println!("\x1b[1;35m[Mink LoRA]\x1b[0m Selected adapter: {d}");
             }
-            if let Some((d, p)) = mink::match_wave1_domain(&wave1_domains, &verdict)
-                .or_else(|| mink::infer_mink_domain(&wave1_domains, &prompt))
-            {
-                selected_lora = Some((d.clone(), p.clone()));
-                if opts.verbose {
-                    println!("\x1b[1;35m[Mink LoRA]\x1b[0m Selected adapter: {d}");
+        } else {
+            let domain_list: Vec<&str> = wave1_domains.iter().map(|(d, _)| d.as_str()).collect();
+            let cls_model = if opts.use_baby && builder_path.is_file() {
+                builder_path.to_path_buf()
+            } else {
+                scout_path.to_path_buf()
+            };
+            let mut dom_eng =
+                nioxs_engine::AstEngine::from_paths(cls_model.clone(), tokenizer_path.to_path_buf());
+            dom_eng.set_device_preference(opts.device_pref);
+            let dom_prompt = format!(
+                "<|im_start|>system\nWhat programming language or domain is this? Reply with 1 word from: {} (or NONE).<|im_end|>\n<|im_start|>user\n{prompt}<|im_end|>\n<|im_start|>assistant\n",
+                domain_list.join(", ")
+            );
+            if let Ok(mut d_rx) = dom_eng.generate_stream(dom_prompt, 12, 0.0, 0.90).await {
+                let mut verdict = String::new();
+                while let Some(c) = d_rx.recv().await {
+                    verdict.push_str(&c);
+                }
+                if let Some((d, p)) = mink::match_wave1_domain(&wave1_domains, &verdict) {
+                    selected_lora = Some((d.clone(), p.clone()));
+                    if opts.verbose {
+                        println!("\x1b[1;35m[Mink LoRA]\x1b[0m Selected adapter: {d}");
+                    }
                 }
             }
+            reusable_engine = Some((cls_model, dom_eng));
         }
-        reusable_engine = Some((cls_model, dom_eng));
     }
     if auto_need_code && !opts.use_builder && builder_path.is_file() {
         let b_label = if using_reflex_05b {

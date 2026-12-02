@@ -449,9 +449,11 @@ pub async fn execute_tool(name: &str, arg: &str) -> String {
     }
 }
 
-/// Discovers installed Wave 1 & Wave 2 LoRA adapter directories for a given tier prefix.
+/// Discovers installed Mink XS LoRA adapter directories for a given tier prefix.
 pub fn list_wave1_domains(tier_prefix: &str) -> Vec<(String, PathBuf)> {
-    let models_loras = nioxs_artifacts::resolve_models_dir().join("wave1_loras");
+    let models_dir = nioxs_artifacts::resolve_models_dir();
+    let mink_xs_loras = models_dir.join("mink_xs_loras");
+    let legacy_wave1 = models_dir.join("wave1_loras");
     let base = nioxs_home_dir().join("loras");
     let mut found = Vec::new();
     let prefixes: Vec<String> = if tier_prefix == "tiny-builder-135m" {
@@ -462,7 +464,7 @@ pub fn list_wave1_domains(tier_prefix: &str) -> Vec<(String, PathBuf)> {
     } else {
         vec![format!("{tier_prefix}.")]
     };
-    for dir in [models_loras, base.join("wave1"), base] {
+    for dir in [mink_xs_loras, legacy_wave1, base.join("wave1"), base] {
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
         };
@@ -512,23 +514,57 @@ pub fn infer_mink_domain<'a>(
 ) -> Option<&'a (String, PathBuf)> {
     let p = prompt.to_ascii_lowercase();
     let rules: &[(&str, &[&str])] = &[
-        ("go-concurrency", &["golang", "goroutine", "go function", " in go", "go channel"]),
+        // Wave 5 & 6 specific tool/framework cues first
+        ("docker-containers", &["dockerfile", "docker compose", "docker-compose", "multi-stage"]),
+        ("k8s-orchestration", &["kubernetes", "k8s", "kubectl", "helm"]),
+        ("cicd-actions", &["github actions", "ci/cd", "workflow yaml"]),
+        ("iac-terraform", &["terraform", "tfvars", "iac "]),
+        ("observability", &["prometheus", "opentelemetry", "otel", "grafana"]),
+        ("sec-audit", &["owasp", "sql injection", "sqli", "xss", "hardening"]),
+        ("auth-crypto", &["jwt", "oauth2", "oauth", "rbac", "bcrypt", "argon2"]),
+        ("frontend-react", &["react", "next.js", "nextjs", "usestate", "useeffect"]),
+        ("ui-css-a11y", &["tailwind", "aria-label", "accessibility", "a11y", "focus ring"]),
+        ("mobile-cross", &["flutter", "react native", "swiftui", "android"]),
+        ("wasm-edge", &["webassembly", "wasm", "cloudflare worker"]),
+        ("e2e-browser", &["playwright", "e2e test", "end-to-end"]),
+        ("unit-testing", &["pytest", "cargo test", "jest", "unit test", "mock"]),
+        ("perf-bench", &["benchmark", "load test", "latency budget", "profiling"]),
+        ("cli-tooling", &["argparse", "clap", "cli script", "exit code", "tui"]),
+        // Wave 3 & 4
+        ("system-arch", &["microservices", "distributed system", "architecture"]),
+        ("api-design", &["graphql", "grpc", "openapi", "rest api", "pagination"]),
+        ("concurrency-async", &["goroutine", "asyncio", "mutex", "deadlock", "race condition"]),
+        ("systems-lowlevel", &["simd", "syscall", "memory layout", "mmap"]),
+        ("networking-http", &["reverse proxy", "websocket", "tcp", "udp", "tls", "dns"]),
+        ("debugging-rca", &["stack trace", "root cause", "segfault", "bug triage"]),
+        ("algo-complexity", &["big-o", "dynamic programming", "dijkstra", "time complexity"]),
+        ("code-review", &["code review", "refactor"]),
+        ("db-schema", &["normalization", "migration", "query plan", "foreign key"]),
+        ("nosql-cache", &["redis", "mongodb", "dynamodb", "caching"]),
+        ("data-json-etl", &["parquet", "etl", "jq ", "csv transform"]),
+        ("ml-pytorch", &["pytorch", "torch.nn", "lora", "dataloader"]),
+        ("llm-rag", &["rag", "embedding", "chunking", "vector store"]),
+        ("data-viz", &["pandas", "polars", "matplotlib", "numpy"]),
+        ("streaming-queue", &["kafka", "rabbitmq", "pub/sub"]),
+        ("search-fts", &["bm25", "full-text search", "vector index"]),
+        // Wave 1A, 1B & 2
+        ("go-concurrency", &["golang", "go function", " in go", "go channel"]),
         ("sql-postgres", &["postgresql", "postgres", "sql query", "select ", "join "]),
         ("rust-cargo", &["rust", "cargo", "tokio", "borrow checker"]),
-        ("python-async", &["python", "asyncio", "pytest", "fastapi", "pandas"]),
+        ("python-async", &["python", "fastapi"]),
         ("typescript-node", &["typescript", "node.js", "nodejs", "interface "]),
         ("cpp-c", &["c++", "cpp", "std::", "cmake"]),
         ("java-kotlin", &["java ", "kotlin", "spring boot"]),
         ("csharp-dotnet", &["c#", "csharp", ".net", "dotnet"]),
         ("bash-linux", &["bash", "shell script", "systemd", "chmod"]),
-        ("swift-ios", &["swift", "swiftui", "xcode"]),
+        ("swift-ios", &["swift", "xcode"]),
         ("php-laravel", &["php", "laravel"]),
         ("ruby-rails", &["ruby", "rails"]),
-        ("dart-flutter", &["dart", "flutter"]),
+        ("dart-flutter", &["dart"]),
         ("scala-jvm", &["scala", "akka"]),
         ("r-stats", &["ggplot", "r language", "anova", "dataframe in r"]),
         ("lua-scripting", &["lua", "neovim"]),
-        ("html-css", &["html", "css", "flexbox", "tailwind"]),
+        ("html-css", &["html", "css", "flexbox"]),
         ("haskell-fp", &["haskell", "monad", "ghci"]),
         ("elixir-otp", &["elixir", "genserver", "phoenix"]),
         ("perl-regex", &["perl"]),
@@ -556,7 +592,7 @@ pub async fn pull_wave1_loras(tier: &str, force_update: bool) -> anyhow::Result<
         "mink-xs" => &[
             (
                 "v0.6.5",
-                "wave1_loras",
+                "mink_xs_loras",
                 "tiny-builder-135m",
                 &[
                     "rust-cargo",
@@ -572,7 +608,7 @@ pub async fn pull_wave1_loras(tier: &str, force_update: bool) -> anyhow::Result<
             ),
             (
                 "v0.9.5",
-                "wave1_loras",
+                "mink_xs_loras",
                 "tiny-builder-135m",
                 &[
                     "go-concurrency",
@@ -590,7 +626,7 @@ pub async fn pull_wave1_loras(tier: &str, force_update: bool) -> anyhow::Result<
             ),
             (
                 "v0.9.4",
-                "wave1_loras",
+                "mink_xs_loras",
                 "mink-xs-builder-135m",
                 &[
                     "general-qa",
@@ -605,7 +641,7 @@ pub async fn pull_wave1_loras(tier: &str, force_update: bool) -> anyhow::Result<
             ),
             (
                 "v0.9.6",
-                "wave1_loras",
+                "mink_xs_loras",
                 "mink-xs-builder-135m",
                 &[
                     "system-arch",
@@ -620,7 +656,7 @@ pub async fn pull_wave1_loras(tier: &str, force_update: bool) -> anyhow::Result<
             ),
             (
                 "v0.9.7",
-                "wave1_loras",
+                "mink_xs_loras",
                 "mink-xs-builder-135m",
                 &[
                     "db-schema",
@@ -635,7 +671,7 @@ pub async fn pull_wave1_loras(tier: &str, force_update: bool) -> anyhow::Result<
             ),
             (
                 "v0.9.8",
-                "wave1_loras",
+                "mink_xs_loras",
                 "mink-xs-builder-135m",
                 &[
                     "docker-containers",
@@ -650,7 +686,7 @@ pub async fn pull_wave1_loras(tier: &str, force_update: bool) -> anyhow::Result<
             ),
             (
                 "v0.9.9",
-                "wave1_loras",
+                "mink_xs_loras",
                 "mink-xs-builder-135m",
                 &[
                     "frontend-react",
