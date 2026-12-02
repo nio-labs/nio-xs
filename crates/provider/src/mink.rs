@@ -449,22 +449,47 @@ pub async fn execute_tool(name: &str, arg: &str) -> String {
     }
 }
 
-/// Discovers installed Mink XS LoRA adapter directories for a given tier prefix.
+/// Discovers installed Mink LoRA adapter directories for a given tier prefix.
 pub fn list_wave1_domains(tier_prefix: &str) -> Vec<(String, PathBuf)> {
     let models_dir = nioxs_artifacts::resolve_models_dir();
-    let mink_xs_loras = models_dir.join("mink_xs_loras");
-    let legacy_wave1 = models_dir.join("wave1_loras");
     let base = nioxs_home_dir().join("loras");
     let mut found = Vec::new();
-    let prefixes: Vec<String> = if tier_prefix == "tiny-builder-135m" {
-        vec![
-            "tiny-builder-135m.".to_string(),
-            "mink-xs-builder-135m.".to_string(),
-        ]
-    } else {
-        vec![format!("{tier_prefix}.")]
+    let (prefixes, search_dirs): (Vec<String>, Vec<PathBuf>) = match tier_prefix {
+        "tiny-builder-135m" => (
+            vec![
+                "tiny-builder-135m.".to_string(),
+                "mink-xs-builder-135m.".to_string(),
+            ],
+            vec![
+                models_dir.join("mink_xs_loras"),
+                models_dir.join("wave1_loras"),
+                base.join("wave1"),
+                base,
+            ],
+        ),
+        "mink-scout-0.5b" | "mink-s-reflex-0.5b" => (
+            vec![
+                "mink-s-reflex-0.5b.".to_string(),
+                "mink-scout-0.5b.".to_string(),
+            ],
+            vec![
+                models_dir.join("mink_s_loras"),
+                models_dir.join("wave1_loras"),
+                base.join("wave1"),
+                base,
+            ],
+        ),
+        _ => (
+            vec![format!("{tier_prefix}.")],
+            vec![
+                models_dir.join("mink_loras"),
+                models_dir.join("wave1_loras"),
+                base.join("wave1"),
+                base,
+            ],
+        ),
     };
-    for dir in [mink_xs_loras, legacy_wave1, base.join("wave1"), base] {
+    for dir in search_dirs {
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
         };

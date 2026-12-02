@@ -4236,8 +4236,15 @@ async fn run_mink_turn(
             web_block.clone()
         };
         if !web_heal.is_empty() {
+            let heal_label = if using_reflex_05b {
+                "Mink S (0.5B IQ3)"
+            } else if opts.use_baby {
+                "Mink XS (135M)"
+            } else {
+                "1.5B Builder"
+            };
             println!(
-                "\x1b[1;33m[Mink Heal]\x1b[0m Answering from live web grounding via 1.5B Builder..."
+                "\x1b[1;33m[Mink Heal]\x1b[0m Answering from live web grounding via {heal_label}..."
             );
             let heal_prompt = format!(
                 "<|im_start|>system\nYou are Nio Mink (vMicroLM-Growth), created by Nio Labs. Answer directly and concisely using ONLY the facts in [Live Web Search Results].<|im_end|>\n<|im_start|>user\n{web_heal}{prompt}<|im_end|>\n<|im_start|>assistant\n"
