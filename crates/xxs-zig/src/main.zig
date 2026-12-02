@@ -106,8 +106,20 @@ fn sampleToken(logits: []f32, temp: f32, rng: std.Random) u32 {
         probs[k] = p;
         sum += p;
     }
-    var r = rng.float(f32) * sum;
-    for (0..40) |k| {
+    // Top-p = 0.90 nucleus truncation (matches nioxs AstEngine)
+    const target_mass = sum * 0.90;
+    var kept_mass: f32 = 0.0;
+    var cutoff: usize = 0;
+    while (cutoff < 40) : (cutoff += 1) {
+        kept_mass += probs[cutoff];
+        if (kept_mass >= target_mass) {
+            cutoff += 1;
+            break;
+        }
+    }
+    if (cutoff == 0) cutoff = 1;
+    var r = rng.float(f32) * kept_mass;
+    for (0..cutoff) |k| {
         r -= probs[k];
         if (r <= 0.0) return @intCast(top_idx[k]);
     }
@@ -977,7 +989,7 @@ pub fn main() !void {
     const is_orca_xxs = if (subcmd) |sc| std.mem.eql(u8, sc, "orca-xxs") else false;
     const is_orca_xs = if (subcmd) |sc| std.mem.eql(u8, sc, "orca-xs") else false;
     const temp: f32 = explicit_temp orelse (if (is_orca_xxs or is_orca_xs) @as(f32, 0.1) else @as(f32, 0.35));
-    const repeat_penalty: f32 = if (is_orca_xxs) 1.18 else 1.15;
+    const repeat_penalty: f32 = if (is_orca_xxs) 1.12 else 1.05;
 
     const active_retries: usize = if (use_verify) max_retries else 0;
 
