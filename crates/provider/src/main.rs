@@ -3961,21 +3961,41 @@ async fn run_mink_turn(
         );
         let mut t_rx = engine.generate_stream(think_prompt, 220, 0.20, 0.90).await?;
         let mut think_body = String::new();
+        let mut emitted_think_bytes: usize = 0;
+        let mut stripped_open_tag = false;
         flow.push("<think>\n");
         while let Some(chunk) = t_rx.recv().await {
-            let piece = if think_body.is_empty() {
-                chunk.trim_start_matches("<think>").trim_start_matches('\n')
-            } else {
-                chunk.as_str()
-            };
-            think_body.push_str(piece);
+            think_body.push_str(&chunk);
+            if !stripped_open_tag {
+                let trimmed = think_body.trim_start();
+                if trimmed.len() < 7 && "<think>".starts_with(trimmed) {
+                    continue;
+                }
+                if let Some(rest) = trimmed.strip_prefix("<think>") {
+                    think_body = rest.trim_start_matches('\n').to_string();
+                }
+                stripped_open_tag = true;
+            }
             if let Some(end_idx) = think_body.find("</think>") {
-                let tail = &think_body[think_body.len() - piece.len()..end_idx];
-                flow.push(tail);
+                if end_idx > emitted_think_bytes {
+                    flow.push(&think_body[emitted_think_bytes..end_idx]);
+                }
                 think_body.truncate(end_idx);
                 break;
             }
-            flow.push(piece);
+            // Hold back up to 8 bytes if tail might be a split `</think>` prefix.
+            let safe_end = think_body.len().saturating_sub(8);
+            let mut emit_end = safe_end;
+            while emit_end > emitted_think_bytes && !think_body.is_char_boundary(emit_end) {
+                emit_end -= 1;
+            }
+            if emit_end > emitted_think_bytes {
+                flow.push(&think_body[emitted_think_bytes..emit_end]);
+                emitted_think_bytes = emit_end;
+            }
+        }
+        if think_body.len() > emitted_think_bytes {
+            flow.push(&think_body[emitted_think_bytes..]);
         }
         flow.push("\n</think>\n\n");
         let clean_plan = think_body.trim();

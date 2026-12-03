@@ -748,6 +748,113 @@ struct NativeGenerationStats {
     matched_drafts: usize,
 }
 
+fn stream_runner_stdout(
+    mut stdout: std::process::ChildStdout,
+    tx: &tokio::sync::mpsc::Sender<String>,
+) {
+    use std::io::Read;
+    const STOP_PREFIXES: &[&str] = &["[ Prompt:", "Exiting...", ">", "<audit>"];
+
+    let mut raw = [0u8; 256];
+    let mut utf8_buf: Vec<u8> = Vec::with_capacity(512);
+    let mut started = false;
+    let mut line_buf = String::new();
+    let mut line_flushed = false;
+
+    loop {
+        let n = match stdout.read(&mut raw) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => n,
+        };
+        utf8_buf.extend_from_slice(&raw[..n]);
+
+        let valid_len = match std::str::from_utf8(&utf8_buf) {
+            Ok(s) => s.len(),
+            Err(e) => e.valid_up_to(),
+        };
+        if valid_len == 0 {
+            continue;
+        }
+        let chunk = String::from_utf8_lossy(&utf8_buf[..valid_len]).into_owned();
+        utf8_buf.drain(..valid_len);
+
+        for ch in chunk.chars() {
+            if !started {
+                if ch == '\n' {
+                    let trimmed = line_buf.trim();
+                    if trimmed == "assistant"
+                        || trimmed.starts_with("assistant:")
+                        || trimmed.starts_with("<|im_start|>assistant")
+                        || trimmed.contains("(truncated)")
+                    {
+                        started = true;
+                    }
+                    line_buf.clear();
+                } else {
+                    line_buf.push(ch);
+                }
+                continue;
+            }
+
+            if ch == '\n' {
+                let trimmed = line_buf.trim();
+                if !line_flushed {
+                    if trimmed.starts_with("[ Prompt:")
+                        || trimmed.starts_with("Exiting...")
+                        || trimmed == ">"
+                    {
+                        return;
+                    }
+                    if let Some(rest) = trimmed.strip_prefix("<audit>") {
+                        let stripped = rest.trim();
+                        if !stripped.is_empty() {
+                            let _ = tx.blocking_send(format!("{stripped}\n"));
+                        }
+                        line_buf.clear();
+                        continue;
+                    }
+                    if !line_buf.is_empty() {
+                        let _ = tx.blocking_send(format!("{line_buf}\n"));
+                    }
+                } else {
+                    let _ = tx.blocking_send("\n".to_string());
+                }
+                line_buf.clear();
+                line_flushed = false;
+                continue;
+            }
+
+            line_buf.push(ch);
+            if line_flushed {
+                let mut s = String::with_capacity(4);
+                s.push(ch);
+                let _ = tx.blocking_send(s);
+                continue;
+            }
+
+            let trimmed = line_buf.trim_start();
+            let could_be_marker = trimmed.is_empty()
+                || STOP_PREFIXES
+                    .iter()
+                    .any(|p| p.starts_with(trimmed) || trimmed.starts_with(p));
+            if !could_be_marker {
+                let _ = tx.blocking_send(std::mem::take(&mut line_buf));
+                line_flushed = true;
+            }
+        }
+    }
+
+    if started && !line_flushed && !line_buf.is_empty() {
+        let trimmed = line_buf.trim();
+        if !trimmed.starts_with("[ Prompt:")
+            && !trimmed.starts_with("Exiting...")
+            && trimmed != ">"
+        {
+            let _ = tx.blocking_send(line_buf);
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct AstEngine {
     bundle: Arc<Mutex<Option<ModelBundle>>>,
@@ -1766,39 +1873,7 @@ impl AstEngine {
                     match cmd.spawn() {
                         Ok(mut child) => {
                             if let Some(stdout) = child.stdout.take() {
-                                use std::io::{BufRead, BufReader};
-                                let reader = BufReader::new(stdout);
-                                let mut started = false;
-                                for line in reader.lines().flatten() {
-                                    if !started {
-                                        let trimmed = line.trim();
-                                        if trimmed == "assistant"
-                                            || trimmed.starts_with("assistant:")
-                                            || trimmed.starts_with("<|im_start|>assistant")
-                                            || trimmed.contains("(truncated)")
-                                        {
-                                            started = true;
-                                        }
-                                        continue;
-                                    }
-                                    let trimmed = line.trim();
-                                    if trimmed.starts_with("[ Prompt:")
-                                        || trimmed.starts_with("Exiting...")
-                                        || trimmed == ">"
-                                    {
-                                        break;
-                                    }
-                                    if trimmed == "<audit>" || trimmed.starts_with("<audit>") {
-                                        let stripped = trimmed.trim_start_matches("<audit>").trim();
-                                        if !stripped.is_empty() {
-                                            let _ = tx.blocking_send(format!("{stripped}\n"));
-                                        }
-                                        continue;
-                                    }
-                                    if !line.is_empty() {
-                                        let _ = tx.blocking_send(format!("{line}\n"));
-                                    }
-                                }
+                                stream_runner_stdout(stdout, &tx);
                             }
                             let _ = child.wait();
                         }
