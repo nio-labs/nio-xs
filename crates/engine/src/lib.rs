@@ -1693,7 +1693,9 @@ impl AstEngine {
                 let ngl_arg = gpu_layers.to_string();
                 static HARDWARE_LOGGED: std::sync::atomic::AtomicBool =
                     std::sync::atomic::AtomicBool::new(false);
-                if !HARDWARE_LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                if std::env::var_os("NIOXS_VERBOSE").is_some()
+                    && !HARDWARE_LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed)
+                {
                     if active_dev.is_gpu() || self.device_pref == DevicePreference::Gpu {
                         eprintln!(
                             "[nioxs] Hardware: {} (offloading {}/{} layers to GPU)",

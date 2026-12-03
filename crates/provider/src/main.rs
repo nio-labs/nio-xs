@@ -3837,6 +3837,10 @@ async fn run_mink_turn(
             reusable_engine = Some((cls_model, dom_eng));
         }
     }
+    if opts.verbose {
+        // Safety: single-threaded/early in run_mink_mode before engine spawn.
+        unsafe { std::env::set_var("NIOXS_VERBOSE", "1") };
+    }
     if auto_need_code && !opts.use_builder && builder_path.is_file() {
         let b_label = if using_reflex_05b {
             "Mink S (0.5B IQ3)"
@@ -3850,8 +3854,10 @@ async fn run_mink_turn(
         } else {
             "Complex query detected"
         };
-        println!("\x1b[1;36m[Mink Scout]\x1b[0m {reason_label} -> routing to {b_label}...");
-        let _ = std::io::Write::flush(&mut std::io::stdout());
+        if opts.verbose {
+            println!("\x1b[1;36m[Mink Scout]\x1b[0m {reason_label} -> routing to {b_label}...");
+            let _ = std::io::Write::flush(&mut std::io::stdout());
+        }
     }
     let initial_path = if opts.use_baby
         && !using_reflex_05b
@@ -3944,6 +3950,42 @@ async fn run_mink_turn(
             e
         }
     };
+    let mut flow = StreamFlow::new(opts.flow_mode);
+    flow.set_show_think_tags(true);
+    let hide_tool_xml = tools_enabled && !opts.verbose;
+    let stop_after_first_fence = opts.use_xs && auto_need_code;
+
+    if think_enabled && !opts.use_baby && !using_reflex_05b {
+        let think_prompt = format!(
+            "<|im_start|>system\nWrite 2-4 concise bullet points of reasoning, then end with </think>.<|im_end|>\n<|im_start|>user\n{user_msg}<|im_end|>\n<|im_start|>assistant\n<think>\n"
+        );
+        let mut t_rx = engine.generate_stream(think_prompt, 220, 0.20, 0.90).await?;
+        let mut think_body = String::new();
+        flow.push("<think>\n");
+        while let Some(chunk) = t_rx.recv().await {
+            let piece = if think_body.is_empty() {
+                chunk.trim_start_matches("<think>").trim_start_matches('\n')
+            } else {
+                chunk.as_str()
+            };
+            think_body.push_str(piece);
+            if let Some(end_idx) = think_body.find("</think>") {
+                let tail = &think_body[think_body.len() - piece.len()..end_idx];
+                flow.push(tail);
+                think_body.truncate(end_idx);
+                break;
+            }
+            flow.push(piece);
+        }
+        flow.push("\n</think>\n\n");
+        let clean_plan = think_body.trim();
+        if !clean_plan.is_empty() {
+            formatted_prompt = format!(
+                "<|im_start|>system\n{sys}<|im_end|>\n{history_chatml}<|im_start|>user\n{user_msg}\n\n[Reasoning Plan]\n{clean_plan}<|im_end|>\n<|im_start|>assistant\n"
+            );
+        }
+    }
+
     if let Some((ref dom, ref lora_path)) = selected_lora {
         if !(opts.use_baby && !using_reflex_05b && dom == "python-async") {
             match engine.attach_lora_head(&lora_path.to_string_lossy()).await {
@@ -3960,11 +4002,7 @@ async fn run_mink_turn(
     let mut rx = engine
         .generate_stream(formatted_prompt.clone(), opts.max_tokens, temp, 0.90)
         .await?;
-    let mut flow = StreamFlow::new(opts.flow_mode);
-    flow.set_show_think_tags(true);
     let mut full_resp = String::new();
-    let hide_tool_xml = tools_enabled && !opts.verbose;
-    let stop_after_first_fence = opts.use_xs && auto_need_code;
     let mut streamed_bytes: usize = 0;
     while let Some(chunk) = rx.recv().await {
         if stop_after_first_fence {
@@ -4071,15 +4109,19 @@ async fn run_mink_turn(
     let mut verified_opt: Option<bool> = None;
 
     if should_verify {
-        println!("\x1b[1;36m[Mink Verify]\x1b[0m Checking generated code...");
-        let _ = std::io::Write::flush(&mut std::io::stdout());
+        if opts.verbose {
+            println!("\x1b[1;36m[Mink Verify]\x1b[0m Checking generated code...");
+            let _ = std::io::Write::flush(&mut std::io::stdout());
+        }
         let (mut ok, mut err) = verify_orca_with_mode(&full_resp, "code");
-        if ok {
+        if ok && opts.verbose {
             println!("\x1b[1;32m[Mink Verify]\x1b[0m Passed ✔");
         }
         if !ok && builder_path.is_file() {
             let web_heal = if web_block.is_empty() && opts.use_search {
-                println!("\x1b[1;36m[Mink Web]\x1b[0m Fetching grounding...");
+                if opts.verbose {
+                    println!("\x1b[1;36m[Mink Web]\x1b[0m Fetching grounding...");
+                }
                 mink::fetch_web_grounding(prompt)
                     .await
                     .map(|s| format!("\n\n[Web Grounding]\n- {s}"))
@@ -4104,10 +4146,6 @@ async fn run_mink_turn(
                 let fresh_restart =
                     round > total_rounds.div_ceil(2) || (total_rounds >= 2 && round == 2);
                 let short_err = orca_xs::compact_verify_issue(&err);
-                println!(
-                    "\x1b[1;33m[Mink Heal {round}/{total_rounds}{}]\x1b[0m {short_err}",
-                    if fresh_restart { " fresh-restart" } else { "" }
-                );
                 let builder_label = if using_reflex_05b {
                     "Mink S (0.5B IQ3)"
                 } else if opts.use_baby {
@@ -4115,9 +4153,15 @@ async fn run_mink_turn(
                 } else {
                     "1.5B Builder"
                 };
-                println!(
-                    "\x1b[1;33m[Mink Builder]\x1b[0m Escalating to {builder_label} (thinking & repairing)..."
-                );
+                if opts.verbose {
+                    println!(
+                        "\x1b[1;33m[Mink Heal {round}/{total_rounds}{}]\x1b[0m {short_err}",
+                        if fresh_restart { " fresh-restart" } else { "" }
+                    );
+                    println!(
+                        "\x1b[1;33m[Mink Builder]\x1b[0m Escalating to {builder_label} (thinking & repairing)..."
+                    );
+                }
                 let _ = std::io::Write::flush(&mut std::io::stdout());
                 let heal_sys = if using_reflex_05b {
                     "You are Nio vMicroLM-Reflex, created by Nio Labs. Output clean, accurate code."
@@ -4251,9 +4295,11 @@ async fn run_mink_turn(
             } else {
                 "1.5B Builder"
             };
-            println!(
-                "\x1b[1;33m[Mink Heal]\x1b[0m Answering from live web grounding via {heal_label}..."
-            );
+            if opts.verbose {
+                println!(
+                    "\x1b[1;33m[Mink Heal]\x1b[0m Answering from live web grounding via {heal_label}..."
+                );
+            }
             let heal_prompt = format!(
                 "<|im_start|>system\nYou are Nio Mink (vMicroLM-Growth), created by Nio Labs. Answer directly and concisely using ONLY the facts in [Live Web Search Results].<|im_end|>\n<|im_start|>user\n{web_heal}{prompt}<|im_end|>\n<|im_start|>assistant\n"
             );

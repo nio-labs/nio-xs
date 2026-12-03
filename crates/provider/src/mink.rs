@@ -233,7 +233,10 @@ pub fn looks_like_knowledge_gap(resp: &str) -> bool {
         "cannot access",
         "do not have access",
         "i don't have a specific",
-        "real-time",
+        "real-time access",
+        "real-time information",
+        "real-time updates",
+        "no real-time",
         "i'm not sure",
         "i am not sure",
         "cannot verify",
@@ -901,5 +904,15 @@ mod tests {
             let total: usize = packs.iter().map(|(_, _, _, d)| d.len()).sum();
             assert_eq!(total, 60, "expected 60 domains for {tier}");
         }
+    }
+
+    #[test]
+    fn test_looks_like_knowledge_gap_avoids_tech_false_positive() {
+        assert!(!looks_like_knowledge_gap(
+            "Node.js may not be the best choice for real-time data processing."
+        ));
+        assert!(looks_like_knowledge_gap(
+            "I do not have access to real-time information."
+        ));
     }
 }
