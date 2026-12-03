@@ -3802,7 +3802,22 @@ async fn run_mink_turn(
     let wave1_domains = mink::list_wave1_domains(active_tier_prefix);
     let mut selected_lora: Option<(String, std::path::PathBuf)> = None;
     let mut reusable_engine: Option<(std::path::PathBuf, nioxs_engine::AstEngine)> = None;
-    if !wave1_domains.is_empty() && scout_path.is_file() {
+    if !wave1_domains.is_empty() && mink::looks_like_python_code(prompt) {
+        if let Some((d, p)) = mink::infer_mink_domain(&wave1_domains, prompt)
+            .filter(|(d, _)| {
+                matches!(
+                    d.as_str(),
+                    "ml-pytorch" | "llm-rag" | "data-viz" | "unit-testing" | "python-async"
+                )
+            })
+            .or_else(|| wave1_domains.iter().find(|(d, _)| d == "python-async"))
+        {
+            selected_lora = Some((d.clone(), p.clone()));
+            if opts.verbose {
+                println!("\x1b[1;35m[Mink LoRA]\x1b[0m Selected adapter: {d}");
+            }
+        }
+    } else if !wave1_domains.is_empty() && scout_path.is_file() {
         if let Some((d, p)) = mink::infer_mink_domain(&wave1_domains, &prompt) {
             selected_lora = Some((d.clone(), p.clone()));
             if opts.verbose {
@@ -3908,7 +3923,7 @@ async fn run_mink_turn(
         }
     } else if think_enabled {
         format!(
-            "You are Nio Mink Builder Reasoner (vMicroLM-Growth), created by Nio Labs. Write a concise 3-6 line <think>...</think> plan, then provide a clear, accurate answer using any provided [Identity], [Known User Facts], or [Live Web Search Results].{tool_menu}"
+            "You are Nio Mink (vMicroLM-Growth), created by Nio Labs. Using the provided [Reasoning Plan], give one clear, concise, accurate answer directly (no <think> tags or 'Answer:' prefix).{tool_menu}"
         )
     } else {
         format!(
@@ -3935,6 +3950,8 @@ async fn run_mink_turn(
         0.10
     } else if think_enabled {
         0.20
+    } else if mink::looks_like_code_task(prompt, "") {
+        0.0
     } else {
         0.30
     };
@@ -3957,9 +3974,9 @@ async fn run_mink_turn(
 
     if think_enabled && !opts.use_baby && !using_reflex_05b {
         let think_prompt = format!(
-            "<|im_start|>system\nWrite 2-4 concise bullet points of reasoning, then end with </think>.<|im_end|>\n<|im_start|>user\n{user_msg}<|im_end|>\n<|im_start|>assistant\n<think>\n"
+            "<|im_start|>system\nWrite a brief 2-sentence internal note (under 40 words) planning how to answer, then end with </think>. Do NOT write the full answer.<|im_end|>\n<|im_start|>user\n{user_msg}<|im_end|>\n<|im_start|>assistant\n<think>\n"
         );
-        let mut t_rx = engine.generate_stream(think_prompt, 220, 0.20, 0.90).await?;
+        let mut t_rx = engine.generate_stream(think_prompt, 128, 0.20, 0.90).await?;
         let mut think_body = String::new();
         let mut emitted_think_bytes: usize = 0;
         let mut stripped_open_tag = false;
@@ -3973,14 +3990,17 @@ async fn run_mink_turn(
                 }
                 if let Some(rest) = trimmed.strip_prefix("<think>") {
                     think_body = rest.trim_start_matches('\n').to_string();
+                } else {
+                    think_body = trimmed.to_string();
                 }
                 stripped_open_tag = true;
             }
             if let Some(end_idx) = think_body.find("</think>") {
-                if end_idx > emitted_think_bytes {
-                    flow.push(&think_body[emitted_think_bytes..end_idx]);
+                let clean_end = think_body[..end_idx].trim_end().len();
+                if clean_end > emitted_think_bytes {
+                    flow.push(&think_body[emitted_think_bytes..clean_end]);
                 }
-                think_body.truncate(end_idx);
+                think_body.truncate(clean_end);
                 break;
             }
             // Hold back up to 8 bytes if tail might be a split `</think>` prefix.
@@ -3994,10 +4014,11 @@ async fn run_mink_turn(
                 emitted_think_bytes = emit_end;
             }
         }
-        if think_body.len() > emitted_think_bytes {
-            flow.push(&think_body[emitted_think_bytes..]);
+        let trimmed_tail = think_body.trim_end();
+        if trimmed_tail.len() > emitted_think_bytes {
+            flow.push(&trimmed_tail[emitted_think_bytes..]);
         }
-        flow.push("\n</think>\n\n");
+        flow.push("\n</think>\n");
         let clean_plan = think_body.trim();
         if !clean_plan.is_empty() {
             formatted_prompt = format!(
@@ -4133,7 +4154,26 @@ async fn run_mink_turn(
             println!("\x1b[1;36m[Mink Verify]\x1b[0m Checking generated code...");
             let _ = std::io::Write::flush(&mut std::io::stdout());
         }
-        let (mut ok, mut err) = verify_orca_with_mode(&full_resp, "code");
+        let prompt_asserts: Vec<&str> = prompt
+            .lines()
+            .map(str::trim)
+            .filter(|l| l.starts_with("assert ") && l.contains('('))
+            .collect();
+        let verify_with_prompt_asserts = |resp: &str| -> (bool, String) {
+            if prompt_asserts.is_empty() || !mink::looks_like_python_code(prompt) {
+                return verify_orca_with_mode(resp, "code");
+            }
+            let injected = format!(
+                "```python\n{}\n{}\n```",
+                resp.split("</think>").last().unwrap_or(resp)
+                    .split("```python").last().unwrap_or(resp)
+                    .split("```").next().unwrap_or(resp)
+                    .trim(),
+                prompt_asserts.join("\n")
+            );
+            verify_orca_with_mode(&injected, "code")
+        };
+        let (mut ok, mut err) = verify_with_prompt_asserts(&full_resp);
         if ok && opts.verbose {
             println!("\x1b[1;32m[Mink Verify]\x1b[0m Passed ✔");
         }
@@ -4255,7 +4295,7 @@ async fn run_mink_turn(
                     .and_then(|s| s.to_str())
                     .unwrap_or("mink-builder-1.5b-q4_k_m.gguf")
                     .to_string();
-                let res = verify_orca_with_mode(&full_resp, "code");
+                let res = verify_with_prompt_asserts(&full_resp);
                 ok = res.0;
                 err = res.1;
             }

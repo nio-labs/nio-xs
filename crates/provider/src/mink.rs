@@ -535,6 +535,16 @@ pub fn match_wave1_domain<'a>(
         })
 }
 
+/// Returns true when the prompt clearly contains or requests Python code.
+pub fn looks_like_python_code(prompt: &str) -> bool {
+    let low = prompt.to_ascii_lowercase();
+    low.contains("python")
+        || prompt.contains("def ")
+        || prompt.contains("from typing import")
+        || (prompt.contains("assert ") && prompt.contains('('))
+        || (prompt.contains("\"\"\"") && prompt.contains("->"))
+}
+
 /// Deterministic fallback domain matcher when the 135M router returns NONE or misses.
 pub fn infer_mink_domain<'a>(
     domains: &'a [(String, PathBuf)],
@@ -914,5 +924,16 @@ mod tests {
         assert!(looks_like_knowledge_gap(
             "I do not have access to real-time information."
         ));
+    }
+
+    #[test]
+    fn test_looks_like_python_code() {
+        assert!(looks_like_python_code(
+            "def has_close_elements(numbers: List[float], threshold: float) -> bool:"
+        ));
+        assert!(looks_like_python_code(
+            "Write a function. Must pass:\nassert foo(1) == 2"
+        ));
+        assert!(!looks_like_python_code("what do you think of nodejs?"));
     }
 }
