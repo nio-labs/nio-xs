@@ -3946,7 +3946,15 @@ async fn run_mink_turn(
     };
     if let Some((ref dom, ref lora_path)) = selected_lora {
         if !(opts.use_baby && !using_reflex_05b && dom == "python-async") {
-            let _ = engine.attach_lora_head(&lora_path.to_string_lossy()).await;
+            match engine.attach_lora_head(&lora_path.to_string_lossy()).await {
+                Ok(_) if opts.verbose => {
+                    println!("\x1b[1;35m[Mink LoRA]\x1b[0m Attached adapter: {dom}");
+                }
+                Ok(_) => {}
+                Err(e) => {
+                    eprintln!("\x1b[1;33m[Mink LoRA]\x1b[0m Failed to attach {dom}: {e}");
+                }
+            }
         }
     }
     let mut rx = engine

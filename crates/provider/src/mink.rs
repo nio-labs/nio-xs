@@ -611,122 +611,140 @@ pub fn infer_mink_domain<'a>(
     None
 }
 
-/// Pulls Wave 1A, Wave 1B, and Wave 2 LoRA adapters for Mink tiers from GitHub Releases.
-pub async fn pull_wave1_loras(tier: &str, force_update: bool) -> anyhow::Result<()> {
-    let packs: &[(&str, &str, &str, &[&str])] = match tier {
+const WAVE1A_DOMAINS: &[&str] = &[
+    "rust-cargo",
+    "python-async",
+    "typescript-node",
+    "cpp-c",
+    "java-kotlin",
+    "csharp-dotnet",
+    "bash-linux",
+    "swift-ios",
+    "php-laravel",
+];
+
+const WAVE1B_DOMAINS: &[&str] = &[
+    "go-concurrency",
+    "sql-postgres",
+    "ruby-rails",
+    "dart-flutter",
+    "scala-jvm",
+    "r-stats",
+    "lua-scripting",
+    "html-css",
+    "haskell-fp",
+    "elixir-otp",
+    "perl-regex",
+];
+
+const WAVE1_ALL_DOMAINS: &[&str] = &[
+    "rust-cargo",
+    "python-async",
+    "typescript-node",
+    "cpp-c",
+    "java-kotlin",
+    "csharp-dotnet",
+    "bash-linux",
+    "swift-ios",
+    "php-laravel",
+    "go-concurrency",
+    "sql-postgres",
+    "ruby-rails",
+    "dart-flutter",
+    "scala-jvm",
+    "r-stats",
+    "lua-scripting",
+    "html-css",
+    "haskell-fp",
+    "elixir-otp",
+    "perl-regex",
+];
+
+const WAVE2_DOMAINS: &[&str] = &[
+    "general-qa",
+    "math-logic",
+    "writing-edit",
+    "docs-summary",
+    "explain-concepts",
+    "brainstorm-plan",
+    "regex-text",
+    "git-workflow",
+];
+
+const WAVE3_DOMAINS: &[&str] = &[
+    "system-arch",
+    "api-design",
+    "concurrency-async",
+    "systems-lowlevel",
+    "networking-http",
+    "debugging-rca",
+    "algo-complexity",
+    "code-review",
+];
+
+const WAVE4_DOMAINS: &[&str] = &[
+    "db-schema",
+    "nosql-cache",
+    "data-json-etl",
+    "ml-pytorch",
+    "llm-rag",
+    "data-viz",
+    "streaming-queue",
+    "search-fts",
+];
+
+const WAVE5_DOMAINS: &[&str] = &[
+    "docker-containers",
+    "k8s-orchestration",
+    "cicd-actions",
+    "iac-terraform",
+    "linux-sysadmin",
+    "observability",
+    "sec-audit",
+    "auth-crypto",
+];
+
+const WAVE6_DOMAINS: &[&str] = &[
+    "frontend-react",
+    "ui-css-a11y",
+    "mobile-cross",
+    "wasm-edge",
+    "unit-testing",
+    "e2e-browser",
+    "perf-bench",
+    "cli-tooling",
+];
+
+/// Returns `(release_tag, dest_subdir, prefix, domains)` packs for a Mink tier.
+pub fn mink_lora_packs(tier: &str) -> &'static [(&'static str, &'static str, &'static str, &'static [&'static str])] {
+    match tier {
         "mink-xs" => &[
-            (
-                "v0.6.5",
-                "mink_xs_loras",
-                "tiny-builder-135m",
-                &[
-                    "rust-cargo",
-                    "python-async",
-                    "typescript-node",
-                    "cpp-c",
-                    "java-kotlin",
-                    "csharp-dotnet",
-                    "bash-linux",
-                    "swift-ios",
-                    "php-laravel",
-                ],
-            ),
-            (
-                "v0.9.5",
-                "mink_xs_loras",
-                "tiny-builder-135m",
-                &[
-                    "go-concurrency",
-                    "sql-postgres",
-                    "ruby-rails",
-                    "dart-flutter",
-                    "scala-jvm",
-                    "r-stats",
-                    "lua-scripting",
-                    "html-css",
-                    "haskell-fp",
-                    "elixir-otp",
-                    "perl-regex",
-                ],
-            ),
-            (
-                "v0.9.4",
-                "mink_xs_loras",
-                "mink-xs-builder-135m",
-                &[
-                    "general-qa",
-                    "math-logic",
-                    "writing-edit",
-                    "docs-summary",
-                    "explain-concepts",
-                    "brainstorm-plan",
-                    "regex-text",
-                    "git-workflow",
-                ],
-            ),
-            (
-                "v0.9.6",
-                "mink_xs_loras",
-                "mink-xs-builder-135m",
-                &[
-                    "system-arch",
-                    "api-design",
-                    "concurrency-async",
-                    "systems-lowlevel",
-                    "networking-http",
-                    "debugging-rca",
-                    "algo-complexity",
-                    "code-review",
-                ],
-            ),
-            (
-                "v0.9.7",
-                "mink_xs_loras",
-                "mink-xs-builder-135m",
-                &[
-                    "db-schema",
-                    "nosql-cache",
-                    "data-json-etl",
-                    "ml-pytorch",
-                    "llm-rag",
-                    "data-viz",
-                    "streaming-queue",
-                    "search-fts",
-                ],
-            ),
-            (
-                "v0.9.8",
-                "mink_xs_loras",
-                "mink-xs-builder-135m",
-                &[
-                    "docker-containers",
-                    "k8s-orchestration",
-                    "cicd-actions",
-                    "iac-terraform",
-                    "linux-sysadmin",
-                    "observability",
-                    "sec-audit",
-                    "auth-crypto",
-                ],
-            ),
-            (
-                "v0.9.9",
-                "mink_xs_loras",
-                "mink-xs-builder-135m",
-                &[
-                    "frontend-react",
-                    "ui-css-a11y",
-                    "mobile-cross",
-                    "wasm-edge",
-                    "unit-testing",
-                    "e2e-browser",
-                    "perf-bench",
-                    "cli-tooling",
-                ],
-            ),
+            ("v0.6.5", "mink_xs_loras", "tiny-builder-135m", WAVE1A_DOMAINS),
+            ("v0.9.5", "mink_xs_loras", "tiny-builder-135m", WAVE1B_DOMAINS),
+            ("v0.9.4", "mink_xs_loras", "mink-xs-builder-135m", WAVE2_DOMAINS),
+            ("v0.9.6", "mink_xs_loras", "mink-xs-builder-135m", WAVE3_DOMAINS),
+            ("v0.9.7", "mink_xs_loras", "mink-xs-builder-135m", WAVE4_DOMAINS),
+            ("v0.9.8", "mink_xs_loras", "mink-xs-builder-135m", WAVE5_DOMAINS),
+            ("v0.9.9", "mink_xs_loras", "mink-xs-builder-135m", WAVE6_DOMAINS),
         ],
-        _ => return Ok(()),
-    };
+        "mink" => &[
+            ("v0.9.10", "mink_loras", "mink-builder-1.5b", WAVE1_ALL_DOMAINS),
+            ("v0.9.11", "mink_loras", "mink-builder-1.5b", WAVE2_DOMAINS),
+            ("v0.9.12", "mink_loras", "mink-builder-1.5b", WAVE3_DOMAINS),
+            ("v0.9.13", "mink_loras", "mink-builder-1.5b", WAVE4_DOMAINS),
+            ("v0.9.14", "mink_loras", "mink-builder-1.5b", WAVE5_DOMAINS),
+            ("v0.9.15", "mink_loras", "mink-builder-1.5b", WAVE6_DOMAINS),
+        ],
+        _ => &[],
+    }
+}
+
+/// Pulls Wave 1-6 LoRA adapters for Mink tiers from GitHub Releases.
+pub async fn pull_wave1_loras(tier: &str, force_update: bool) -> anyhow::Result<()> {
+    let packs = mink_lora_packs(tier);
+    if packs.is_empty() {
+        return Ok(());
+    }
 
     let mut pending = Vec::new();
     for (release_tag, dest_subdir, prefix, names) in packs {
@@ -874,5 +892,14 @@ mod tests {
         assert!(is_memory_fresh(&fresh_web, now));
         assert!(!is_memory_fresh(&stale_web, now));
         assert!(is_memory_fresh(&perm_teach, now));
+    }
+
+    #[test]
+    fn test_mink_lora_packs_cover_all_60_domains() {
+        for tier in ["mink", "mink-xs"] {
+            let packs = mink_lora_packs(tier);
+            let total: usize = packs.iter().map(|(_, _, _, d)| d.len()).sum();
+            assert_eq!(total, 60, "expected 60 domains for {tier}");
+        }
     }
 }
