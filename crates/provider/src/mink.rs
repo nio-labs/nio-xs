@@ -217,8 +217,55 @@ pub fn extract_natural_teaching(prompt: &str) -> Option<(String, String)> {
     None
 }
 
-pub fn looks_like_code_task(_prompt: &str, response: &str) -> bool {
-    response.contains("```") || response.contains("def ") || response.contains("fn ")
+pub fn looks_like_code_prompt(prompt: &str) -> bool {
+    if looks_like_python_code(prompt)
+        || prompt.contains("```")
+        || prompt.contains("fn ")
+        || prompt.contains("func ")
+    {
+        return true;
+    }
+    let low = prompt.to_ascii_lowercase();
+    [
+        "write a function",
+        "write an async",
+        "write a python",
+        "write a rust",
+        "write a script",
+        "write a program",
+        "write a class",
+        "implement ",
+        "complete the following",
+        "code block",
+    ]
+    .iter()
+    .any(|kw| low.contains(kw))
+}
+
+pub fn looks_like_code_task(prompt: &str, response: &str) -> bool {
+    response.contains("```")
+        || response.contains("def ")
+        || response.contains("fn ")
+        || (response.is_empty() && looks_like_code_prompt(prompt))
+}
+
+/// Extracts Python code body from a model response (handling `<think>`, ```` ```python ````, ```` ```py ````, or bare ```` ``` ````).
+pub fn extract_python_code_body(resp: &str) -> &str {
+    let after_think = resp
+        .rsplit_once("</think>")
+        .map(|(_, r)| r)
+        .unwrap_or(resp)
+        .trim();
+    if let Some(fence_idx) = after_think.find("```") {
+        let after_open = &after_think[fence_idx + 3..];
+        let body_start = after_open.find('\n').map(|i| i + 1).unwrap_or(0);
+        let body = &after_open[body_start..];
+        if let Some(close_idx) = body.find("```") {
+            return body[..close_idx].trim();
+        }
+        return body.trim();
+    }
+    after_think
 }
 
 pub fn looks_like_knowledge_gap(resp: &str) -> bool {
@@ -589,7 +636,7 @@ pub fn infer_mink_domain<'a>(
         ("go-concurrency", &["golang", "go function", " in go", "go channel"]),
         ("sql-postgres", &["postgresql", "postgres", "sql query", "select ", "join "]),
         ("rust-cargo", &["rust", "cargo", "tokio", "borrow checker"]),
-        ("python-async", &["python", "fastapi"]),
+        ("python-async", &["python", "fastapi", "asyncio", "aiohttp", "pydantic"]),
         ("typescript-node", &["typescript", "node.js", "nodejs", "interface "]),
         ("cpp-c", &["c++", "cpp", "std::", "cmake"]),
         ("java-kotlin", &["java ", "kotlin", "spring boot"]),
@@ -752,8 +799,31 @@ pub fn mink_lora_packs(tier: &str) -> &'static [(&'static str, &'static str, &'s
     }
 }
 
+fn invalidate_lora_prefix_cache(folder: &str) {
+    let cache_dir = nioxs_home_dir().join("cache");
+    if let Ok(entries) = fs::read_dir(&cache_dir) {
+        for entry in entries.flatten() {
+            if let Some(name) = entry.file_name().to_str() {
+                if name.starts_with("prefix_") && name.contains(folder) {
+                    let _ = fs::remove_file(entry.path());
+                }
+            }
+        }
+    }
+}
+
 /// Pulls Wave 1-6 LoRA adapters for Mink tiers from GitHub Releases.
 pub async fn pull_wave1_loras(tier: &str, force_update: bool) -> anyhow::Result<()> {
+    pull_mink_loras_filtered(tier, None, force_update).await
+}
+
+/// Pulls either all Wave 1-6 LoRAs (`domain_filter = None`) or a single domain (`Some("python-async")`)
+/// and pre-generates `adapter_model.gguf` natively in Rust.
+pub async fn pull_mink_loras_filtered(
+    tier: &str,
+    domain_filter: Option<&str>,
+    force_update: bool,
+) -> anyhow::Result<()> {
     let packs = mink_lora_packs(tier);
     if packs.is_empty() {
         return Ok(());
@@ -764,11 +834,22 @@ pub async fn pull_wave1_loras(tier: &str, force_update: bool) -> anyhow::Result<
         let dest_dir = nioxs_artifacts::resolve_models_dir().join(dest_subdir);
         fs::create_dir_all(&dest_dir)?;
         for name in *names {
+            if let Some(target_dom) = domain_filter {
+                if *name != target_dom {
+                    continue;
+                }
+            }
             let folder = format!("{prefix}.{name}");
             if !force_update && dest_dir.join(&folder).is_dir() {
+                let _ = nioxs_engine::lora::ensure_gguf_adapter_file(&dest_dir.join(&folder));
                 continue;
             }
             pending.push((*release_tag, dest_dir.clone(), folder));
+        }
+    }
+    if let Some(target_dom) = domain_filter {
+        if pending.is_empty() {
+            anyhow::bail!("Unknown Mink LoRA domain '{target_dom}' for tier '{tier}'");
         }
     }
     if pending.is_empty() {
@@ -792,6 +873,10 @@ pub async fn pull_wave1_loras(tier: &str, force_update: bool) -> anyhow::Result<
         let _ = std::io::stdout().flush();
         let resp = client.get(&url).send().await?.error_for_status()?;
         let bytes = resp.bytes().await?;
+        let target_dir = dest_dir.join(&folder);
+        if force_update && target_dir.exists() {
+            let _ = fs::remove_dir_all(&target_dir);
+        }
         let tmp_tar = dest_dir.join(&archive_name);
         fs::write(&tmp_tar, &bytes)?;
         let status = std::process::Command::new("tar")
@@ -805,7 +890,10 @@ pub async fn pull_wave1_loras(tier: &str, force_update: bool) -> anyhow::Result<
             println!();
             anyhow::bail!("Failed to extract {archive_name}");
         }
+        let _ = nioxs_engine::lora::ensure_gguf_adapter_file(&target_dir);
+        invalidate_lora_prefix_cache(&folder);
     }
+    nioxs_engine::lora::clear_lora_cache();
     println!("\r\x1b[2KPulled {total} Mink LoRAs.");
     Ok(())
 }
@@ -935,5 +1023,22 @@ mod tests {
             "Write a function. Must pass:\nassert foo(1) == 2"
         ));
         assert!(!looks_like_python_code("what do you think of nodejs?"));
+    }
+
+    #[test]
+    fn test_looks_like_code_prompt_and_extract_body() {
+        assert!(looks_like_code_task(
+            "Write a Python function add(a, b) returning a + b.",
+            ""
+        ));
+        assert!(!looks_like_code_task("What do you think of Node.js?", ""));
+        assert_eq!(
+            extract_python_code_body("<think>\nplan\n</think>\n```py\ndef f():\n    return 1\n```"),
+            "def f():\n    return 1"
+        );
+        assert_eq!(
+            extract_python_code_body("```\nx = 42\n```\ntrailing note"),
+            "x = 42"
+        );
     }
 }

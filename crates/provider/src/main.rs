@@ -1167,6 +1167,24 @@ Environment: NIOXS_LISTEN (127.0.0.1:7460), NIOXS_DEVICE (auto|cpu|gpu), NIOXS_D
             );
             return Ok(());
         }
+        if let Some((mink_tier, dom_spec)) = lowered
+            .split_once(':')
+            .filter(|(t, d)| matches!(*t, "mink" | "mink-xs") && !d.is_empty())
+        {
+            let filter = if matches!(dom_spec, "loras" | "all" | "all-loras") {
+                None
+            } else {
+                Some(dom_spec)
+            };
+            mink::pull_mink_loras_filtered(mink_tier, filter, true)
+                .await
+                .map_err(|e| format!("Failed to pull Mink LoRA '{lowered}': {e}"))?;
+            println!(
+                "✔ Mink LoRA '{lowered}' updated in {}",
+                nioxs_artifacts::resolve_models_dir().display()
+            );
+            return Ok(());
+        }
         let normalized = match lowered.as_str() {
             "viper" | "nio-viper" => "nio-viper",
             "skate" | "nio-skate" => "nio-skate",
@@ -3922,8 +3940,21 @@ async fn run_mink_turn(
             "You are Nio Mink, created by Nio Labs. Be natural, concise, and accurate. Always follow [Identity] and [Known User Facts] directly.".to_string()
         }
     } else if think_enabled {
+        if let Some((ref dom, _)) = selected_lora {
+            format!(
+                "You are Nio Mink ({dom}), created by Nio Labs. Using the provided [Reasoning Plan], give one clear, concise, accurate answer directly (no <think> tags or 'Answer:' prefix).{tool_menu}"
+            )
+        } else {
+            format!(
+                "You are Nio Mink (vMicroLM-Growth), created by Nio Labs. Using the provided [Reasoning Plan], give one clear, concise, accurate answer directly (no <think> tags or 'Answer:' prefix).{tool_menu}"
+            )
+        }
+    } else if let Some((dom, _)) = selected_lora
+        .as_ref()
+        .filter(|_| mink::looks_like_code_prompt(prompt) && !asks_identity && web_block.is_empty())
+    {
         format!(
-            "You are Nio Mink (vMicroLM-Growth), created by Nio Labs. Using the provided [Reasoning Plan], give one clear, concise, accurate answer directly (no <think> tags or 'Answer:' prefix).{tool_menu}"
+            "You are Nio Mink ({dom}), created by Nio Labs. Write clean, concise, accurate code.{tool_menu}"
         )
     } else {
         format!(
@@ -4165,10 +4196,7 @@ async fn run_mink_turn(
             }
             let injected = format!(
                 "```python\n{}\n{}\n```",
-                resp.split("</think>").last().unwrap_or(resp)
-                    .split("```python").last().unwrap_or(resp)
-                    .split("```").next().unwrap_or(resp)
-                    .trim(),
+                mink::extract_python_code_body(resp),
                 prompt_asserts.join("\n")
             );
             verify_orca_with_mode(&injected, "code")

@@ -295,8 +295,7 @@ impl LlamaServerSession {
             "--log-disable",
         ]);
         if let Some(ldir) = lora_dir {
-            let gguf = ldir.join("adapter_model.gguf");
-            if gguf.is_file() {
+            if let Some(gguf) = nioxs_engine::lora::ensure_gguf_adapter_file(ldir) {
                 cmd.arg("--lora").arg(gguf.to_str().unwrap_or_default());
             }
         }

@@ -2082,6 +2082,12 @@ impl AstMicroEngine {
         self.active_lora.as_ref().map(|l| l.id.as_str())
     }
 
+    pub fn active_lora_path(&self) -> Option<&std::path::Path> {
+        self.active_lora
+            .as_ref()
+            .and_then(|l| l.source_dir.as_deref())
+    }
+
     pub fn context_length(&self) -> usize {
         self.cos_table.len() / (self.head_dim / 2)
     }

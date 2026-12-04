@@ -633,6 +633,7 @@ pub struct LayerLora {
 #[derive(Clone, Debug)]
 pub struct LoraAdapter {
     pub id: String,
+    pub source_dir: Option<PathBuf>,
     pub r: usize,
     pub alpha: f32,
     pub layers: Vec<LayerLora>,
@@ -655,7 +656,7 @@ pub struct CalibrationReport {
 impl LoraAdapter {
     /// Load a LoRA adapter from a directory or directly from a safetensors/lz4 file
     pub fn load(path: &Path) -> Result<Self> {
-        let (config_path, weights_path, id) = if path.is_dir() {
+        let (config_path, weights_path, id, source_dir) = if path.is_dir() {
             let cfg = path.join("adapter_config.json");
             let wgt_lz4 = path.join("adapter_model.safetensors.lz4");
             let wgt_raw = path.join("adapter_model.safetensors");
@@ -664,7 +665,7 @@ impl LoraAdapter {
                 .file_name()
                 .map(|s| s.to_string_lossy().to_string())
                 .unwrap_or_else(|| "lora-head".to_string());
-            (cfg, wgt, name)
+            (cfg, wgt, name, Some(path.to_path_buf()))
         } else {
             let dir = path.parent().unwrap_or_else(|| Path::new("."));
             let cfg = dir.join("adapter_config.json");
@@ -672,7 +673,7 @@ impl LoraAdapter {
                 .file_stem()
                 .map(|s| s.to_string_lossy().to_string())
                 .unwrap_or_else(|| "lora-head".to_string());
-            (cfg, path.to_path_buf(), name)
+            (cfg, path.to_path_buf(), name, Some(dir.to_path_buf()))
         };
 
         if !weights_path.exists() {
@@ -764,6 +765,7 @@ impl LoraAdapter {
 
         Ok(Self {
             id,
+            source_dir,
             r,
             alpha,
             layers,
@@ -1363,10 +1365,23 @@ pub fn resolve_head_path(head_name: &str) -> Option<PathBuf> {
         return Some(direct.to_path_buf());
     }
 
-    // 2. Standard search directories across tiers (Hydra, Hydra Max, Hydra Ultra)
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    let mut search_dirs = Vec::new();
+    // 2. Standard search directories across tiers (Mink, Owl, Hydra, Hydra Max, Hydra Ultra)
+    let models_dir = nioxs_artifacts::resolve_models_dir();
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from);
+    let mut search_dirs = vec![
+        models_dir.join("mink_loras"),
+        models_dir.join("mink_s_loras"),
+        models_dir.join("mink_xs_loras"),
+        models_dir.join("wave1_loras"),
+        models_dir.join("owl_05b_loras"),
+        models_dir.join("owl_xs_loras"),
+    ];
     if let Some(ref h) = home {
+        let loras_base = h.join(".nioxs").join("loras");
+        search_dirs.push(loras_base.join("wave1"));
+        search_dirs.push(loras_base);
         search_dirs.push(h.join(".nioxs").join("anchors"));
         search_dirs.push(
             h.join("nio-labs")
@@ -1553,91 +1568,269 @@ pub fn ensure_safetensors_file(head_dir: &Path) -> Option<PathBuf> {
     None
 }
 
-/// Ensures that adapter_model.gguf exists in head_dir.
-/// If only safetensors exists, converts it on-demand via convert_lora_to_gguf.py.
-pub fn ensure_gguf_adapter_file(head_dir: &Path) -> Option<PathBuf> {
-    let gguf_file = head_dir.join("adapter_model.gguf");
-    if gguf_file.is_file() {
-        return Some(gguf_file);
+fn parse_peft_lora_key(key: &str) -> Option<(usize, &'static str, &'static str)> {
+    let stem = key.strip_suffix(".weight")?;
+    let parts: Vec<&str> = stem.split('.').collect();
+    if parts.len() < 4 {
+        return None;
     }
-    let _ = ensure_safetensors_file(head_dir);
-    let home = std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(PathBuf::from)?;
-    let python_bin = home.join(".nioxs").join("env").join("bin").join("python3");
-    let script_candidates = [
-        home.join("nio-labs")
-            .join("nio-xs")
-            .join("scripts")
-            .join("convert_lora_to_gguf.py"),
-        home.join(".nioxs")
-            .join("scripts")
-            .join("convert_lora_to_gguf.py"),
-    ];
-    let script_path = script_candidates.iter().find(|p| p.is_file())?;
-    let py = if python_bin.is_file() {
-        python_bin
-    } else {
-        PathBuf::from("python3")
+    let gguf_lora = match *parts.last()? {
+        "lora_A" => "lora_a",
+        "lora_B" => "lora_b",
+        _ => return None,
     };
-
-    let _ = std::process::Command::new(py)
-        .arg(script_path)
-        .arg(head_dir)
-        .status();
-
-    if gguf_file.is_file() {
-        Some(gguf_file)
-    } else {
-        None
-    }
+    let gguf_mod = match parts[parts.len() - 2] {
+        "q_proj" => "attn_q",
+        "k_proj" => "attn_k",
+        "v_proj" => "attn_v",
+        "o_proj" => "attn_output",
+        "gate_proj" => "ffn_gate",
+        "down_proj" => "ffn_down",
+        "up_proj" => "ffn_up",
+        _ => return None,
+    };
+    let layer_idx = extract_layer_idx(stem)?;
+    Some((layer_idx, gguf_mod, gguf_lora))
 }
 
-/// Converts all anchors in ~/.nioxs/anchors/ to GGUF format using convert_lora_to_gguf.py.
+fn push_gguf_str(buf: &mut Vec<u8>, s: &str) {
+    let bytes = s.as_bytes();
+    buf.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+    buf.extend_from_slice(bytes);
+}
+
+#[inline]
+fn align32(n: usize) -> usize {
+    (n + 31) & !31
+}
+
+/// Native zero-dependency PEFT safetensors -> GGUF v3 LoRA adapter converter.
+pub fn convert_safetensors_to_gguf(head_dir: &Path, out_path: &Path) -> Result<usize> {
+    let st_path = ensure_safetensors_file(head_dir).ok_or_else(|| {
+        anyhow!(
+            "adapter_model.safetensors not found in {}",
+            head_dir.display()
+        )
+    })?;
+    let cfg_path = head_dir.join("adapter_config.json");
+    let mut lora_alpha = 16.0f32;
+    let mut base_model = String::new();
+    if cfg_path.is_file() {
+        if let Ok(raw) = std::fs::read_to_string(&cfg_path) {
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+                if let Some(a) = val.get("lora_alpha").and_then(|v| v.as_f64()) {
+                    lora_alpha = a as f32;
+                }
+                if let Some(bm) = val.get("base_model_name_or_path").and_then(|v| v.as_str()) {
+                    base_model = bm.to_string();
+                }
+            }
+        }
+    }
+    let dir_name = head_dir
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default();
+    let probe = format!(
+        "{} {}",
+        base_model.to_ascii_lowercase(),
+        dir_name.to_ascii_lowercase()
+    );
+    let arch = if probe.contains("smollm")
+        || probe.contains("llama")
+        || probe.contains("135m")
+        || probe.contains("tiny-builder")
+    {
+        "llama"
+    } else {
+        "qwen2"
+    };
+
+    let file = File::open(&st_path)
+        .with_context(|| format!("opening safetensors at {}", st_path.display()))?;
+    let mmap = unsafe { Mmap::map(&file)? };
+    let st = SafeTensors::deserialize(&mmap).context("deserializing safetensors header")?;
+
+    let mut scales: HashMap<String, f32> = HashMap::new();
+    for k in st.names() {
+        if let Some(base_k) = k.strip_suffix(".scale") {
+            if let Ok(view) = st.tensor(k) {
+                if view.data().len() >= 4 {
+                    let s = f32::from_le_bytes([
+                        view.data()[0],
+                        view.data()[1],
+                        view.data()[2],
+                        view.data()[3],
+                    ]);
+                    scales.insert(base_k.to_string(), s);
+                }
+            }
+        }
+    }
+
+    let mut keys: Vec<&str> = st.names();
+    keys.sort_unstable();
+
+    struct PackedTensor {
+        name: String,
+        cols: u64,
+        rows: u64,
+        data: Vec<u8>,
+    }
+
+    let mut packed: Vec<PackedTensor> = Vec::with_capacity(keys.len());
+    for k in keys {
+        if k.ends_with(".scale") {
+            continue;
+        }
+        let Some((layer_idx, gguf_mod, gguf_lora)) = parse_peft_lora_key(k) else {
+            continue;
+        };
+        let t = st.tensor(k)?;
+        let shape = t.shape();
+        if shape.len() != 2 {
+            continue;
+        }
+        let rows = shape[0] as u64;
+        let cols = shape[1] as u64;
+        let scale = scales.get(k).copied().unwrap_or(1.0f32);
+        let data: Vec<u8> = if t.dtype() == safetensors::Dtype::F16 && (scale - 1.0).abs() < 1e-7 {
+            t.data().to_vec()
+        } else {
+            let f32_vals = tensor_to_f32(&t)?;
+            let mut bytes = Vec::with_capacity(f32_vals.len() * 2);
+            for v in f32_vals {
+                bytes.extend_from_slice(&half::f16::from_f32(v * scale).to_le_bytes());
+            }
+            bytes
+        };
+        packed.push(PackedTensor {
+            name: format!("blk.{layer_idx}.{gguf_mod}.weight.{gguf_lora}"),
+            cols,
+            rows,
+            data,
+        });
+    }
+
+    if packed.is_empty() {
+        return Err(anyhow!(
+            "No valid LoRA tensors found in {}",
+            st_path.display()
+        ));
+    }
+
+    const GGUF_TYPE_FLOAT32: u32 = 6;
+    const GGUF_TYPE_STRING: u32 = 8;
+    const GGML_TYPE_F16: u32 = 1;
+
+    let mut hdr = Vec::with_capacity(packed.len() * 64 + 256);
+    hdr.extend_from_slice(b"GGUF");
+    hdr.extend_from_slice(&3u32.to_le_bytes());
+    hdr.extend_from_slice(&(packed.len() as u64).to_le_bytes());
+    hdr.extend_from_slice(&4u64.to_le_bytes());
+
+    push_gguf_str(&mut hdr, "general.architecture");
+    hdr.extend_from_slice(&GGUF_TYPE_STRING.to_le_bytes());
+    push_gguf_str(&mut hdr, arch);
+
+    push_gguf_str(&mut hdr, "general.type");
+    hdr.extend_from_slice(&GGUF_TYPE_STRING.to_le_bytes());
+    push_gguf_str(&mut hdr, "adapter");
+
+    push_gguf_str(&mut hdr, "adapter.type");
+    hdr.extend_from_slice(&GGUF_TYPE_STRING.to_le_bytes());
+    push_gguf_str(&mut hdr, "lora");
+
+    push_gguf_str(&mut hdr, "adapter.lora.alpha");
+    hdr.extend_from_slice(&GGUF_TYPE_FLOAT32.to_le_bytes());
+    hdr.extend_from_slice(&lora_alpha.to_le_bytes());
+
+    let mut data_offset: usize = 0;
+    for pt in &packed {
+        push_gguf_str(&mut hdr, &pt.name);
+        hdr.extend_from_slice(&2u32.to_le_bytes());
+        hdr.extend_from_slice(&pt.cols.to_le_bytes());
+        hdr.extend_from_slice(&pt.rows.to_le_bytes());
+        hdr.extend_from_slice(&GGML_TYPE_F16.to_le_bytes());
+        hdr.extend_from_slice(&(data_offset as u64).to_le_bytes());
+        data_offset = align32(data_offset + pt.data.len());
+    }
+    let aligned_hdr = align32(hdr.len());
+    hdr.resize(aligned_hdr, 0u8);
+
+    let tmp_path = out_path.with_extension(format!("gguf.tmp.{}", std::process::id()));
+    {
+        let mut out = std::io::BufWriter::with_capacity(
+            256 * 1024,
+            File::create(&tmp_path)
+                .with_context(|| format!("creating {}", tmp_path.display()))?,
+        );
+        out.write_all(&hdr)?;
+        let zeros = [0u8; 32];
+        let mut cur = 0usize;
+        for pt in &packed {
+            out.write_all(&pt.data)?;
+            cur += pt.data.len();
+            let next = align32(cur);
+            if next > cur {
+                out.write_all(&zeros[..(next - cur)])?;
+                cur = next;
+            }
+        }
+        out.flush()?;
+    }
+    std::fs::rename(&tmp_path, out_path)
+        .with_context(|| format!("renaming {} -> {}", tmp_path.display(), out_path.display()))?;
+    Ok(packed.len())
+}
+
+/// Ensures that an up-to-date `adapter_model.gguf` exists in `head_dir`,
+/// converting `adapter_model.safetensors` natively in Rust when missing or stale.
+pub fn ensure_gguf_adapter_file(head_dir: &Path) -> Option<PathBuf> {
+    let st_file = ensure_safetensors_file(head_dir)?;
+    let gguf_file = head_dir.join("adapter_model.gguf");
+    let cfg_file = head_dir.join("adapter_config.json");
+
+    if let (Ok(gguf_meta), Ok(st_meta)) = (
+        std::fs::metadata(&gguf_file),
+        std::fs::metadata(&st_file),
+    ) {
+        if gguf_meta.len() > 256 {
+            let fresh_vs_st = match (gguf_meta.modified(), st_meta.modified()) {
+                (Ok(gm), Ok(sm)) => gm >= sm,
+                _ => true,
+            };
+            let fresh_vs_cfg = match (
+                gguf_meta.modified(),
+                std::fs::metadata(&cfg_file).and_then(|m| m.modified()),
+            ) {
+                (Ok(gm), Ok(cm)) => gm >= cm,
+                _ => true,
+            };
+            if fresh_vs_st && fresh_vs_cfg {
+                return Some(gguf_file);
+            }
+        }
+    }
+
+    if convert_safetensors_to_gguf(head_dir, &gguf_file).is_ok() && gguf_file.is_file() {
+        return Some(gguf_file);
+    }
+    None
+}
+
+/// Converts all anchors in ~/.nioxs/anchors/ to GGUF format natively in Rust.
 pub fn convert_all_anchors_to_gguf() -> Result<usize> {
     let home = std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
         .map(PathBuf::from)
         .ok_or_else(|| anyhow!("Cannot locate HOME directory"))?;
     let anchors_dir = home.join(".nioxs").join("anchors");
-    let python_bin = home.join(".nioxs").join("env").join("bin").join("python3");
-    let script_candidates = [
-        home.join("nio-labs")
-            .join("nio-xs")
-            .join("scripts")
-            .join("convert_lora_to_gguf.py"),
-        home.join(".nioxs")
-            .join("scripts")
-            .join("convert_lora_to_gguf.py"),
-    ];
-    let script_path = script_candidates
-        .iter()
-        .find(|p| p.is_file())
-        .ok_or_else(|| anyhow!("convert_lora_to_gguf.py script not found"))?;
-
-    let py = if python_bin.is_file() {
-        python_bin
-    } else {
-        PathBuf::from("python3")
-    };
-
-    let status = std::process::Command::new(&py)
-        .arg(script_path)
-        .arg(&anchors_dir)
-        .arg("--all")
-        .status()?;
-
-    if !status.success() {
-        return Err(anyhow!(
-            "GGUF conversion failed with exit code: {:?}",
-            status.code()
-        ));
-    }
-
     let mut count = 0;
     if let Ok(entries) = std::fs::read_dir(&anchors_dir) {
         for entry in entries.flatten() {
-            if entry.path().join("adapter_model.gguf").is_file() {
+            let p = entry.path();
+            if p.is_dir() && ensure_gguf_adapter_file(&p).is_some() {
                 count += 1;
             }
         }
@@ -1958,6 +2151,7 @@ mod tests {
         let make_dummy = |id: &str| -> Arc<LoraAdapter> {
             Arc::new(LoraAdapter {
                 id: id.to_string(),
+                source_dir: None,
                 r: 4,
                 alpha: 8.0,
                 layers: Vec::new(),
@@ -1980,5 +2174,48 @@ mod tests {
         assert!(cache.get("h1").is_some(), "h1 must still be resident");
         assert!(cache.get("h3").is_some(), "h3 must still be resident");
         assert!(cache.get("h4").is_some(), "h4 must be resident");
+    }
+
+    #[test]
+    fn test_native_safetensors_to_gguf_conversion() {
+        use safetensors::tensor::{Dtype, TensorView};
+        let tmp_dir = std::env::temp_dir().join(format!(
+            "nioxs_gguf_lora_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        std::fs::create_dir_all(&tmp_dir).unwrap();
+
+        std::fs::write(
+            tmp_dir.join("adapter_config.json"),
+            r#"{"r": 2, "lora_alpha": 4.0, "base_model_name_or_path": "Qwen/Qwen2.5-1.5B-Instruct"}"#,
+        )
+        .unwrap();
+
+        let a_vals: [f32; 8] = [0.1, -0.2, 0.3, 0.4, -0.5, 0.6, 0.7, -0.8];
+        let b_vals: [f32; 8] = [1.0, 0.5, -0.5, 0.25, 0.0, -1.0, 0.75, 0.125];
+        let a_bytes: Vec<u8> = a_vals.iter().flat_map(|f| f.to_le_bytes()).collect();
+        let b_bytes: Vec<u8> = b_vals.iter().flat_map(|f| f.to_le_bytes()).collect();
+
+        let views = vec![
+            (
+                "base_model.model.model.layers.0.self_attn.q_proj.lora_A.weight",
+                TensorView::new(Dtype::F32, vec![2, 4], &a_bytes).unwrap(),
+            ),
+            (
+                "base_model.model.model.layers.0.self_attn.q_proj.lora_B.weight",
+                TensorView::new(Dtype::F32, vec![4, 2], &b_bytes).unwrap(),
+            ),
+        ];
+        let serialized = safetensors::serialize(views, None).unwrap();
+        std::fs::write(tmp_dir.join("adapter_model.safetensors"), &serialized).unwrap();
+
+        let gguf_path = ensure_gguf_adapter_file(&tmp_dir).expect("must produce adapter_model.gguf");
+        let raw = std::fs::read(&gguf_path).unwrap();
+        assert_eq!(&raw[0..4], b"GGUF");
+        assert_eq!(u32::from_le_bytes(raw[4..8].try_into().unwrap()), 3);
+        assert_eq!(u64::from_le_bytes(raw[8..16].try_into().unwrap()), 2);
+
+        let _ = std::fs::remove_dir_all(&tmp_dir);
     }
 }

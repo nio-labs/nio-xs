@@ -1761,7 +1761,7 @@ impl AstEngine {
             policy.repeat_penalty = 1.15;
         }
         let prompt = self.format_prompt_for_engine(&prompt)?;
-        let (prompt_tokens, context_limit, total_layers, active_lora_id) = {
+        let (prompt_tokens, context_limit, total_layers, active_lora_id, active_lora_path) = {
             let guard = self.bundle.lock().await;
             let bundle = guard
                 .as_ref()
@@ -1777,6 +1777,7 @@ impl AstEngine {
                 bundle.engine.context_length(),
                 bundle.engine.block_count,
                 bundle.engine.active_lora_id().map(|s| s.to_string()),
+                bundle.engine.active_lora_path().map(|p| p.to_path_buf()),
             )
         };
         let max_tokens = output_budget(prompt_tokens.len(), context_limit, max_tokens)?;
@@ -1841,12 +1842,23 @@ impl AstEngine {
                         "--repeat-penalty",
                         "1.15",
                     ]);
-                    if let Some(ref lora_id) = active_lora_id {
-                        if let Some(head_dir) = crate::lora::resolve_head_path(lora_id) {
-                            let _ = crate::lora::ensure_safetensors_file(&head_dir);
-                            let _ = crate::lora::ensure_gguf_adapter_file(&head_dir);
-                            let gguf_adapter = head_dir.join("adapter_model.gguf");
-                            if gguf_adapter.is_file() {
+                    let resolved_lora_dir = active_lora_path.or_else(|| {
+                        active_lora_id
+                            .as_deref()
+                            .and_then(crate::lora::resolve_head_path)
+                    });
+                    if let Some(head_dir) = resolved_lora_dir {
+                        if let Some(gguf_adapter) = crate::lora::ensure_gguf_adapter_file(&head_dir)
+                        {
+                            let scale_opt = std::env::var("NIOXS_LORA_SCALE")
+                                .ok()
+                                .and_then(|s| s.trim().parse::<f32>().ok())
+                                .filter(|&v| v > 0.0 && (v - 1.0).abs() > 1e-4);
+                            if let Some(scale) = scale_opt {
+                                cmd.arg("--lora-scaled");
+                                cmd.arg(gguf_adapter.to_str().unwrap_or_default());
+                                cmd.arg(format!("{scale:.3}"));
+                            } else {
                                 cmd.arg("--lora");
                                 cmd.arg(gguf_adapter.to_str().unwrap_or_default());
                             }
