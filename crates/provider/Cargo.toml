@@ -15,6 +15,7 @@ nioxs-nano = { path = "../nano" }
 nioxs-storage = { path = "../storage" }
 nioxs-engine = { path = "../engine" }
 nioxs-artifacts = { path = "../artifacts" }
+nioxs-sdk = { path = "../sdk" }
 axum.workspace = true
 tokio.workspace = true
 serde.workspace = true
