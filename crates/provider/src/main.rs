@@ -4299,11 +4299,17 @@ async fn run_mink_turn(
                     tokenizer_path.to_path_buf(),
                 );
                 b_engine.set_device_preference(opts.device_pref);
+                // Fall back to pure base builder (no LoRA) on fresh-restart rounds so
+                // an over-specialized LoRA cannot trap Mink Heal in the same failure mode.
                 if let Some((ref dom, ref lora_path)) = selected_lora {
-                    if !(opts.use_baby && !using_reflex_05b && dom == "python-async") {
+                    if !fresh_restart && !(opts.use_baby && !using_reflex_05b && dom == "python-async") {
                         let _ = b_engine
                             .attach_lora_head(&lora_path.to_string_lossy())
                             .await;
+                    } else if fresh_restart && opts.verbose {
+                        println!(
+                            "\x1b[1;35m[Mink LoRA]\x1b[0m Falling back to base builder (detaching {dom})"
+                        );
                     }
                 }
                 let mut b_rx = b_engine
