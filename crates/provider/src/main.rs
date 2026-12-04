@@ -3957,8 +3957,13 @@ async fn run_mink_turn(
             "You are Nio Mink ({dom}), created by Nio Labs. Write clean, concise, accurate code.{tool_menu}"
         )
     } else {
+        let lang_rule = if prompt.chars().any(|c| ('\u{4E00}'..='\u{9FFF}').contains(&c)) {
+            ""
+        } else {
+            " Always reply strictly in English and never switch languages mid-response."
+        };
         format!(
-            "You are Nio Mink (vMicroLM-Growth), created by Nio Labs. Be natural, concise, and accurate. Always follow [Identity] and [Known User Facts] directly. If you don't know a current/post-2024 fact and it is not in [Known User Facts] or [Live Web Search Results], reply ONLY with [SEARCH].{tool_menu}"
+            "You are Nio Mink (vMicroLM-Growth), created by Nio Labs. Be natural, concise, and accurate.{lang_rule} Always follow [Identity] and [Known User Facts] directly. If you don't know a current/post-2024 fact and it is not in [Known User Facts] or [Live Web Search Results], reply ONLY with [SEARCH].{tool_menu}"
         )
     };
     let mut history_chatml = String::new();
