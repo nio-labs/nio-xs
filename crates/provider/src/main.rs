@@ -859,10 +859,10 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     if matches!(arg.as_deref(), Some("--help" | "-h")) {
         println!(
-            "Usage: nioxs [serve|pull <model>|orca <prompt>|orca-xxs <prompt>|orca-xs <prompt>|orca-s <prompt>|orca-nano <prompt>|orca-mini <prompt>|orca-omni <prompt>|mink <prompt>|mink-s <prompt>|mink-xs <prompt>|owl <prompt>|owl-xs <prompt>|viper <prompt>|skate <prompt>|manta <prompt>|beluga <prompt>|blue <prompt>|tiger <prompt>|cheetah <prompt>|fox <prompt>|rabbit <prompt>|mcp|init|undo|history]\n\
+            "Usage: nioxs [serve|pull <model>|orca <prompt>|orca-xxs <prompt>|orca-xs <prompt>|orca-s <prompt>|orca-nano <prompt>|orca-mini <prompt>|orca-omni <prompt>|mink <prompt>|mink-s <prompt>|mink-xs <prompt>|owl <prompt>|owl-xs <prompt>|viper <prompt>|beluga <prompt>|blue <prompt>|tiger <prompt>|cheetah <prompt>|fox <prompt>|rabbit <prompt>|mcp|init|undo|history]\n\
 Commands:\n\
   serve          Start HTTP OpenAI-compatible AI gateway (default)\n\
-  pull [model]   Download and verify local MicroLM weights (orca-nano, orca-mini, orca-omni, viper, skate, manta, beluga, blue, tiger, cheetah, fox, rabbit, all)\n\
+  pull [model]   Download and verify local MicroLM weights (orca-nano, orca-mini, orca-omni, viper, beluga, blue, tiger, cheetah, fox, rabbit, all)\n\
   orca <prompt>  Run Orca Sovereign Pod Fleet (auto-routes lead/pods/reasoners; --tier nano|mini|omni|max|ultra, --verify)\n\
   orca-nano <prompt> Run Orca Nano 0.5B×13 Sovereign Pod Fleet\n\
   orca-mini <prompt> Run Orca Mini 1.5B×13 Sovereign Pod Fleet\n\
@@ -878,8 +878,6 @@ Commands:\n\
   owl-xs <prompt>    Run Owl XS (vMicroLM Atlas 135M: world knowledge, CSV/Math Guard & storytelling)\n\
   viper [-x|-y] <prompt> Run local Viper 100M tactical terminal reflex (-x executes natively with safety clutch)\n\
   viper plugin <install|list> Manage isolated Python plugins for Viper sandbox\n\
-  skate <prompt> Run local in-process Skate 135M ambient desk companion\n\
-  manta <prompt> Run local in-process Manta 494M systems guru & DAG architect (<manta_plan>)\n\
   beluga <prompt> Run local in-process Beluga 1.54B sovereign lead architect & CoT reasoning\n\
   blue <prompt>   Run local in-process Blue 3.82B sovereign reflex lead companion\n\
   tiger <prompt>  Run local in-process Tiger 3.0B sovereign vibe coder & daily systems workhorse\n\

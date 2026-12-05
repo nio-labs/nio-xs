@@ -5,8 +5,8 @@
 
 use futures_util::StreamExt;
 use nioxs_contracts::{
-    MODEL_BELUGA, MODEL_BLUE, MODEL_CHEETAH, MODEL_FOX, MODEL_MANTA, MODEL_NANO, MODEL_ORCA_MINI,
-    MODEL_ORCA_NANO, MODEL_RABBIT, MODEL_SKATE, MODEL_TIGER, MODEL_VIPER,
+    MODEL_BELUGA, MODEL_BLUE, MODEL_CHEETAH, MODEL_FOX, MODEL_NANO, MODEL_ORCA_MINI,
+    MODEL_ORCA_NANO, MODEL_RABBIT, MODEL_TIGER, MODEL_VIPER,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -52,36 +52,6 @@ pub fn default_manifest() -> Vec<ModelArtifactEntry> {
                 download_url: "https://github.com/nio-labs/nio-xs-models/releases/download/v0.1.0/viper-tokenizer.json".into(),
                 sha256: "a136e7acd3d47fe1a2572bf0fe7af79528e4492bf15f1ecea24e2216cf78c690".into(),
                 size_bytes: 3_173_909,
-            }),
-        },
-        ModelArtifactEntry {
-            model_id: MODEL_SKATE.into(),
-            brand_name: "Skate (Ambient Desk Companion)".into(),
-            base_model: "SmolLM2-135M (30L, v-µLM Companion)".into(),
-            filename: "skate.vmicrolm-vector.gguf".into(),
-            download_url: "https://github.com/nio-labs/nio-xs-models/releases/download/v0.2.6/skate.vmicrolm-vector.gguf".into(),
-            sha256: "a00921dca072e640bb1f9730a95e3d88ed843cba3dd0a5648a6fd5e3e9e3d86b".into(),
-            size_bytes: 86_957_792,
-            tokenizer: Some(ModelTokenizerArtifact {
-                filename: "skate-tokenizer.json".into(),
-                download_url: "https://github.com/nio-labs/nio-xs-models/releases/download/v0.2.6/skate-tokenizer.json".into(),
-                sha256: "9ca9acddb6525a194ec8ac7a87f24fbba7232a9a15ffa1af0c1224fcd888e47c".into(),
-                size_bytes: 2_104_556,
-            }),
-        },
-        ModelArtifactEntry {
-            model_id: MODEL_MANTA.into(),
-            brand_name: "Manta (Systems Guru & DAG Architect)".into(),
-            base_model: "Qwen/Qwen2.5-0.5B-Instruct (24L, v-µLM Companion)".into(),
-            filename: "manta.vmicrolm-vector.gguf".into(),
-            download_url: "https://github.com/nio-labs/nio-xs-models/releases/download/v0.2.7/manta.vmicrolm-vector.gguf".into(),
-            sha256: "fa981bab81c7cb32a7072dfd193f1e03f988eb800d7e6773a03b69c861d452a5".into(),
-            size_bytes: 333_360_320,
-            tokenizer: Some(ModelTokenizerArtifact {
-                filename: "manta-tokenizer.json".into(),
-                download_url: "https://github.com/nio-labs/nio-xs-models/releases/download/v0.2.7/manta-tokenizer.json".into(),
-                sha256: "ade71ec5118be2cdd8aef3a7dcd417c51fa7e76b3e164adb339f446b42e97bc8".into(),
-                size_bytes: 14_569_356,
             }),
         },
         ModelArtifactEntry {
@@ -1541,24 +1511,12 @@ mod tests {
     // `default_manifest()` exactly, not merely look plausible.
     #[test]
     fn test_manifest_pins_real_upstream_artifacts() {
-        let expected: [(&str, &str, u64, &str); 11] = [
+        let expected: [(&str, &str, u64, &str); 9] = [
             (
                 MODEL_VIPER,
                 "58633aa691b80840dc85586cf2cb8616deff480c64ddf406bf848db749ecc3d4",
                 64_684_160,
                 "https://github.com/nio-labs/nio-xs-models/releases/download/v0.1.0/viper.Q4_0.gguf",
-            ),
-            (
-                MODEL_SKATE,
-                "a00921dca072e640bb1f9730a95e3d88ed843cba3dd0a5648a6fd5e3e9e3d86b",
-                86_957_792,
-                "https://github.com/nio-labs/nio-xs-models/releases/download/v0.2.6/skate.vmicrolm-vector.gguf",
-            ),
-            (
-                MODEL_MANTA,
-                "fa981bab81c7cb32a7072dfd193f1e03f988eb800d7e6773a03b69c861d452a5",
-                333_360_320,
-                "https://github.com/nio-labs/nio-xs-models/releases/download/v0.2.7/manta.vmicrolm-vector.gguf",
             ),
             (
                 MODEL_BELUGA,
@@ -1618,16 +1576,6 @@ mod tests {
             assert_eq!(entry.size_bytes, size_bytes, "size for {id}");
             assert_eq!(entry.download_url, url, "download_url for {id}");
         }
-        let manta = get_manifest_entry(MODEL_MANTA).unwrap();
-        assert_eq!(
-            manta.tokenizer,
-            Some(ModelTokenizerArtifact {
-                filename: "manta-tokenizer.json".into(),
-                download_url: "https://github.com/nio-labs/nio-xs-models/releases/download/v0.2.7/manta-tokenizer.json".into(),
-                sha256: "ade71ec5118be2cdd8aef3a7dcd417c51fa7e76b3e164adb339f446b42e97bc8".into(),
-                size_bytes: 14_569_356,
-            })
-        );
         let beluga = get_manifest_entry(MODEL_BELUGA).unwrap();
         assert_eq!(
             beluga.tokenizer,
@@ -1693,11 +1641,9 @@ mod tests {
     #[test]
     fn test_manifest_contains_all_models() {
         let manifest = default_manifest();
-        assert_eq!(manifest.len(), 104);
+        assert_eq!(manifest.len(), 102);
         for id in [
             MODEL_VIPER,
-            MODEL_SKATE,
-            MODEL_MANTA,
             MODEL_BELUGA,
             MODEL_BLUE,
             MODEL_CHEETAH,
