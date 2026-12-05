@@ -4623,7 +4623,9 @@ async fn run_orca_xs_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
             .iter()
             .any(|v| trimmed_l.contains(v));
     if web_query.is_none() && !asks_identity && scout_path.is_file() {
-        println!("\x1b[1;36m[Orca XS]\x1b[0m Step 1/4: Web Scout...");
+        if verbose {
+            println!("\x1b[1;36m[Orca XS]\x1b[0m Step 1/4: Web Scout...");
+        }
         let scout_raw = run_orca_xs_one(
             &scout_path,
             &tokenizer_path,
@@ -4644,7 +4646,9 @@ async fn run_orca_xs_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
     }
     let mut used_web = false;
     let web_ctx = if let Some(q) = web_query {
-        println!("\x1b[1;36m[Orca XS]\x1b[0m Scouting web: {q}");
+        if verbose {
+            println!("\x1b[1;36m[Orca XS]\x1b[0m Scouting web: {q}");
+        }
         if let Some(snip) = mink::fetch_web_grounding(&q).await {
             used_web = true;
             format!("[Live Web Search Results]\n- {snip}\n\n")
@@ -4657,7 +4661,9 @@ async fn run_orca_xs_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
 
     // 2. Lead Router Pod (135M)
     if asks_identity {
-        println!("\x1b[1;36m[Orca XS]\x1b[0m Identity -> direct");
+        if verbose {
+            println!("\x1b[1;36m[Orca XS]\x1b[0m Identity -> direct");
+        }
         println!("I am Orca XS (135M sequential micro-pod fleet), created by Nio Labs.");
         return Ok(());
     }
@@ -4675,14 +4681,17 @@ async fn run_orca_xs_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
         )
         .await?;
         let mut routed = orca_xs::parse_lead_route(&route_raw).to_string();
-        // pod-0 is a pure-code pod; if Web Scout already classified this as a factual/conceptual query,
-        // hand it to pod-5 (Q&A/docs) instead of pod-0.
-        if routed == "pod-0" && (used_web || is_conceptual_qa) {
+        // pod-0 is a pure-code pod; if Web Scout flagged web/Q&A or it's not a code task, hand to pod-5.
+        if routed == "pod-0"
+            && (used_web || is_conceptual_qa || !mink::looks_like_code_task(&prompt, ""))
+        {
             routed = "pod-5".to_string();
         }
         routed
     };
-    println!("\x1b[1;36m[Orca XS]\x1b[0m Step 2/4: Lead -> {chosen_pod}");
+    if verbose {
+        println!("\x1b[1;36m[Orca XS]\x1b[0m Step 2/4: Lead -> {chosen_pod}");
+    }
 
     // Optional 2-Pod Relay (reasoner 2-line plan -> specialist pod)
     let use_relay = force_relay.unwrap_or_else(|| mink::looks_like_code_task(&prompt, ""))
@@ -4691,7 +4700,9 @@ async fn run_orca_xs_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
         && !asks_identity
         && reason_path.is_file();
     let relay_plan = if use_relay {
-        println!("\x1b[1;36m[Orca XS]\x1b[0m Relay: Planning via reasoning-think...");
+        if verbose {
+            println!("\x1b[1;36m[Orca XS]\x1b[0m Relay: Planning via reasoning-think...");
+        }
         let plan_raw = run_orca_xs_one(
             &reason_path,
             &tokenizer_path,
@@ -4708,11 +4719,15 @@ async fn run_orca_xs_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
     };
 
     // 3. Active Specialist Pod (135M, 1 pod at a time — buffered so final answer prints once)
-    println!("\x1b[1;36m[Orca XS]\x1b[0m Step 3/4: Drafting via {chosen_pod}...");
+    if verbose {
+        println!("\x1b[1;36m[Orca XS]\x1b[0m Step 3/4: Drafting via {chosen_pod}...");
+    }
     let mut pod_path = orca_xs::pod_gguf_path(&orca_dir, &chosen_pod);
     if !pod_path.is_file() {
         let pod_id = format!("orca-xs-{chosen_pod}");
-        eprintln!("\x1b[1;36m[Orca XS]\x1b[0m Auto-pulling missing pod '{chosen_pod}'...");
+        if verbose {
+            eprintln!("\x1b[1;36m[Orca XS]\x1b[0m Auto-pulling missing pod '{chosen_pod}'...");
+        }
         if let Ok(downloaded) = nioxs_artifacts::ensure_model_ready(&pod_id, None) {
             pod_path = downloaded;
         }
@@ -4722,8 +4737,21 @@ async fn run_orca_xs_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
     } else {
         lead_path.clone()
     };
+    let trimmed_lower = prompt.trim().to_ascii_lowercase();
+    let is_wh_question = ["what ", "why ", "how ", "when ", "where ", "who "]
+        .iter()
+        .any(|p| trimmed_lower.starts_with(p));
+    let is_casual_chat = chosen_pod == "pod-5"
+        && !used_web
+        && !is_conceptual_qa
+        && !is_wh_question
+        && !mink::looks_like_code_task(&prompt, "")
+        && !prompt.trim_end().ends_with('?')
+        && prompt.split_whitespace().count() <= 3;
     let pod_sys = if asks_identity {
         "You are Orca XS (15x135M), created by Nio Labs — an ultra-light sequential micro-pod AI fleet. Answer directly and concisely.".to_string()
+    } else if is_casual_chat {
+        "You are a friendly, helpful AI assistant. Reply in one short, natural sentence.".to_string()
     } else {
         orca_xs::system_prompt_for_pod(&chosen_pod).to_string()
     };
@@ -4774,18 +4802,20 @@ async fn run_orca_xs_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
                 r
             }
         });
-        println!(
-            "\x1b[1;35m[Orca XS]\x1b[0m Step 4/4: Guard -> {}",
-            if grounded {
-                "GROUNDED".to_string()
-            } else {
-                format!(
-                    "Unverified ({})",
-                    guard_reason.as_deref().unwrap_or("needs check")
-                )
-            }
-        );
-    } else if !asks_identity {
+        if verbose {
+            println!(
+                "\x1b[1;35m[Orca XS]\x1b[0m Step 4/4: Guard -> {}",
+                if grounded {
+                    "GROUNDED".to_string()
+                } else {
+                    format!(
+                        "Unverified ({})",
+                        guard_reason.as_deref().unwrap_or("needs check")
+                    )
+                }
+            );
+        }
+    } else if !asks_identity && verbose {
         println!("\x1b[1;35m[Orca XS]\x1b[0m Step 4/4: Guard -> OK (direct)");
     }
 
@@ -4818,10 +4848,12 @@ async fn run_orca_xs_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
                 .unwrap_or_else(|| "Need micro-<think> verification".to_string());
             let fresh_restart =
                 round > total_rounds.div_ceil(2) || (total_rounds >= 2 && round == 2);
-            println!(
-                "\x1b[1;33m[Orca XS Heal {round}/{total_rounds}{}]\x1b[0m Refining via {heal_pod_name} (135M): {issue}",
-                if fresh_restart { " fresh-restart" } else { "" }
-            );
+            if verbose {
+                println!(
+                    "\x1b[1;33m[Orca XS Heal {round}/{total_rounds}{}]\x1b[0m Refining via {heal_pod_name} (135M): {issue}",
+                    if fresh_restart { " fresh-restart" } else { "" }
+                );
+            }
             let heal_user = if fresh_restart {
                 format!(
                     "{web_ctx}Task: {prompt}\n\nPrevious attempt failed with: {issue}\nWrite a fresh, clean, working solution."
@@ -5068,11 +5100,13 @@ async fn run_orca_pack_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
 
     let t0 = std::time::Instant::now();
     let total_pods = active_pods.len();
-    println!(
-        "\x1b[1;36m[Orca Pack]\x1b[0m Step 1/3: Running {} × 0.5B Nano Pods...",
-        total_pods
-    );
-    let _ = std::io::Write::flush(&mut std::io::stdout());
+    if verbose {
+        println!(
+            "\x1b[1;36m[Orca Pack]\x1b[0m Step 1/3: Running {} × 0.5B Nano Pods...",
+            total_pods
+        );
+        let _ = std::io::Write::flush(&mut std::io::stdout());
+    }
 
     let sem = Arc::new(tokio::sync::Semaphore::new(2));
     let mut join_set = tokio::task::JoinSet::new();
@@ -5107,21 +5141,25 @@ async fn run_orca_pack_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
         done_cnt += 1;
         if let Ok((pod_id, text)) = res {
             let is_skip = text.is_empty() || text.to_ascii_uppercase().starts_with("[SKIP]");
-            println!(
-                "  \x1b[2m[{done_cnt}/{total_pods}] {pod_id} -> {}\x1b[0m",
-                if is_skip { "SKIP" } else { "NOTE" }
-            );
-            let _ = std::io::Write::flush(&mut std::io::stdout());
+            if verbose {
+                println!(
+                    "  \x1b[2m[{done_cnt}/{total_pods}] {pod_id} -> {}\x1b[0m",
+                    if is_skip { "SKIP" } else { "NOTE" }
+                );
+                let _ = std::io::Write::flush(&mut std::io::stdout());
+            }
             if !is_skip {
                 notes.push(format!("- [{pod_id}] {text}"));
             }
         }
     }
-    println!(
-        "\x1b[1;36m[Orca Pack]\x1b[0m Step 2/3: Synthesizing {} pod notes via 1.5B Lead...",
-        notes.len()
-    );
-    let _ = std::io::Write::flush(&mut std::io::stdout());
+    if verbose {
+        println!(
+            "\x1b[1;36m[Orca Pack]\x1b[0m Step 2/3: Synthesizing {} pod notes via 1.5B Lead...",
+            notes.len()
+        );
+        let _ = std::io::Write::flush(&mut std::io::stdout());
+    }
 
     let notes_block = if notes.is_empty() {
         String::new()
@@ -5151,7 +5189,9 @@ async fn run_orca_pack_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
         force_verify.unwrap_or_else(|| mink::looks_like_code_task(&prompt, &final_resp));
     let mut verified_opt = None;
     if should_verify {
-        println!("\x1b[1;36m[Orca Pack]\x1b[0m Step 3/3: Verifying code...");
+        if verbose {
+            println!("\x1b[1;36m[Orca Pack]\x1b[0m Step 3/3: Verifying code...");
+        }
         let (mut ok, mut err) = verify_orca_with_mode(&final_resp, "code");
         let total_rounds = max_retries.max(1);
         for round in 1..=total_rounds {
@@ -5161,10 +5201,12 @@ async fn run_orca_pack_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
             let fresh_restart =
                 round > total_rounds.div_ceil(2) || (total_rounds >= 2 && round == 2);
             let short_err = orca_xs::compact_verify_issue(&err);
-            println!(
-                "\x1b[1;33m[Orca Pack Heal {round}/{total_rounds}{}]\x1b[0m {short_err}",
-                if fresh_restart { " fresh-restart" } else { "" }
-            );
+            if verbose {
+                println!(
+                    "\x1b[1;33m[Orca Pack Heal {round}/{total_rounds}{}]\x1b[0m {short_err}",
+                    if fresh_restart { " fresh-restart" } else { "" }
+                );
+            }
             let heal_user = if fresh_restart {
                 format!(
                     "{notes_block}Task:\n{prompt}\n\nPrevious attempt failed with:\n{err}\n\nDiscard the broken draft and write a fresh, clean, verified solution."
@@ -5202,7 +5244,7 @@ async fn run_orca_pack_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
             err = res.1;
         }
         verified_opt = Some(ok);
-        if ok {
+        if ok && verbose {
             println!("\x1b[1;32m[Orca Pack]\x1b[0m Verified ✔");
         }
     }

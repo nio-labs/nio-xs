@@ -1532,6 +1532,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "nioxs-web-runner"
+version = "0.5.12"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "nioxxs"
 version = "0.5.12"
 dependencies = [
