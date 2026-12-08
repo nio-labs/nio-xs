@@ -164,6 +164,9 @@ pub fn parse_rhino_route(raw: &str) -> &'static str {
         if token.is_empty() {
             continue;
         }
+        if token == "rhino-lead" || token == "lead" {
+            return "rhino-lead";
+        }
         for role in RHINO_HERD_ROLES {
             if token == *role || token == role.trim_start_matches("rhino-") {
                 return role;

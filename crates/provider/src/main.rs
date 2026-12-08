@@ -1080,6 +1080,22 @@ Environment: NIOXS_LISTEN (127.0.0.1:7460), NIOXS_DEVICE (auto|cpu|gpu), NIOXS_D
                 "atlas-core" => (vec!["atlas-core-"], None),
                 "mink-s" => (vec!["mink-s-reflex"], None),
                 "mink" => (vec!["mink-"], None),
+                "rhino" => (
+                    vec!["rhino-tokenizer", "rhino-lead-1.7b", "rhino-think-1.7b"],
+                    None,
+                ),
+                "rhino-pro" => (
+                    vec!["rhino-tokenizer", "rhino-lead-1.7b", "rhino-think-pro-1.7b"],
+                    None,
+                ),
+                "rhino-max" => (
+                    vec!["rhino-tokenizer", "rhino-lead-4b", "rhino-think-4b"],
+                    None,
+                ),
+                "rhino-pro-max" => (
+                    vec!["rhino-tokenizer", "rhino-lead-4b", "rhino-think-pro-4b"],
+                    None,
+                ),
                 "health-wellness" => (
                     vec!["health"],
                     Some(("wave1_bundle_manifest.json", "v0.6.1")),

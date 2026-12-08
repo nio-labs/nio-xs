@@ -26,8 +26,20 @@ impl FlowMode {
     }
 }
 
-const THINK_OPEN: &[&str] = &["<think>", "<thought>", "<thinking>"];
-const THINK_CLOSE: &[&str] = &["</think>", "</thought>", "</thinking>"];
+const THINK_OPEN: &[&str] = &[
+    "<think>",
+    "<thought>",
+    "<thinking>",
+    "<|begin_of_thought|>",
+    "<|begin_of_solution|>",
+];
+const THINK_CLOSE: &[&str] = &[
+    "</think>",
+    "</thought>",
+    "</thinking>",
+    "<|end_of_thought|>",
+    "<|end_of_solution|>",
+];
 const STRAY_TAGS: &[&str] = &[
     "think />",
     "<think/>",
@@ -37,6 +49,12 @@ const STRAY_TAGS: &[&str] = &[
     "<thought>",
     "</thinking>",
     "<thinking>",
+    "<|begin_of_thought|>",
+    "<|end_of_thought|>",
+    "<|begin_of_solution|>",
+    "<|end_of_solution|>",
+    "<|begin_of_verified_answer|>",
+    "<|end_of_verified_answer|>",
     "<|endofanswer|>",
     "<|endoftext|>",
     "<|im_end|>",
@@ -54,6 +72,9 @@ pub struct StreamFlow {
     in_think: bool,
     think_completed: bool,
     show_think_tags: bool,
+    hide_think: bool,
+    think_dots: usize,
+    open_think_tag: Option<String>,
     is_tty: bool,
 }
 
@@ -67,12 +88,19 @@ impl StreamFlow {
             in_think: false,
             think_completed: false,
             show_think_tags: false,
+            hide_think: false,
+            think_dots: 0,
+            open_think_tag: None,
             is_tty: std::io::stdout().is_terminal(),
         }
     }
 
     pub fn set_show_think_tags(&mut self, show: bool) {
         self.show_think_tags = show;
+    }
+
+    pub fn set_hide_think(&mut self, hide: bool) {
+        self.hide_think = hide;
     }
 
     pub fn push(&mut self, chunk: &str) {
@@ -102,22 +130,39 @@ impl StreamFlow {
                 }
 
                 if let Some((pos, tag_len)) = earliest_close {
-                    let thought_text = &self.stream_buffer[..pos];
-                    if !thought_text.is_empty() {
-                        self.emit_raw(thought_text);
-                    }
-                    if self.show_think_tags {
-                        let close_tag = self.stream_buffer[pos..pos + tag_len].to_string();
-                        self.emit_raw(&close_tag);
-                    }
-                    if self.is_tty {
-                        self.emit_raw("\x1b[0m\r\n\r\n");
-                    } else {
-                        self.emit_raw("\n\n");
+                    let close_tag = self.stream_buffer[pos..pos + tag_len].to_string();
+                    if !self.hide_think {
+                        let thought_text = &self.stream_buffer[..pos];
+                        if !thought_text.is_empty() {
+                            self.emit_raw(thought_text);
+                        }
+                        if self.show_think_tags {
+                            let emitted_close = if self.open_think_tag.as_deref()
+                                == Some("<|begin_of_thought|>")
+                                && close_tag == "</think>"
+                            {
+                                "<|end_of_thought|>"
+                            } else {
+                                close_tag.as_str()
+                            };
+                            self.emit_raw(emitted_close);
+                        }
+                        if self.is_tty {
+                            self.emit_raw("\x1b[0m\r\n\r\n");
+                        } else {
+                            self.emit_raw("\n\n");
+                        }
+                    } else if self.is_tty {
+                        self.emit_raw("\r\x1b[2K\x1b[0m");
                     }
                     self.stream_buffer.drain(..pos + tag_len);
                     self.in_think = false;
-                    self.think_completed = true;
+                    self.open_think_tag = None;
+                    // Allow subsequent <|begin_of_thought|> / <|begin_of_solution|> blocks.
+                    self.think_completed = !matches!(
+                        close_tag.as_str(),
+                        "<|end_of_thought|>" | "<|end_of_solution|>"
+                    );
                     continue;
                 }
 
@@ -126,7 +171,13 @@ impl StreamFlow {
                 let safe_len = self.stream_buffer.len().saturating_sub(hold_back);
                 if safe_len > 0 {
                     let to_emit: String = self.stream_buffer.drain(..safe_len).collect();
-                    self.emit_raw(&to_emit);
+                    if !self.hide_think {
+                        self.emit_raw(&to_emit);
+                    } else if self.is_tty {
+                        self.think_dots = (self.think_dots + 1) % 4;
+                        let dots = ".".repeat(self.think_dots + 1);
+                        self.emit_raw(&format!("\r\x1b[2K\x1b[2m[Rhino] thinking{dots}\x1b[0m"));
+                    }
                 }
                 break;
             }
@@ -147,22 +198,25 @@ impl StreamFlow {
 
                 if let Some(tag_len) = matched_open {
                     let tag_start = self.stream_buffer.find('<').unwrap_or(0);
-                    if self.show_think_tags {
-                        let open_tag =
-                            self.stream_buffer[tag_start..tag_start + tag_len].to_string();
-                        self.emit_raw(&open_tag);
+                    let open_tag =
+                        self.stream_buffer[tag_start..tag_start + tag_len].to_string();
+                    self.open_think_tag = Some(open_tag.clone());
+                    if !self.hide_think {
+                        if self.show_think_tags {
+                            self.emit_raw(&open_tag);
+                        }
+                        if self.is_tty {
+                            self.emit_raw("\x1b[2;38;5;244m");
+                        }
                     }
                     self.stream_buffer.drain(..tag_start + tag_len);
                     self.in_think = true;
-                    if self.is_tty {
-                        self.emit_raw("\x1b[2;38;5;244m");
-                    }
                     continue;
                 }
 
                 // Check if trimmed might be a prefix of any opening think tag
                 let is_prefix = THINK_OPEN.iter().any(|tag| tag.starts_with(trimmed));
-                if is_prefix && trimmed.len() < 12 {
+                if is_prefix && trimmed.len() < 24 {
                     break;
                 }
 
@@ -173,6 +227,11 @@ impl StreamFlow {
             // Regular post-thought response streaming
             let mut earliest_stray = None;
             for tag in STRAY_TAGS {
+                if self.show_think_tags
+                    && (tag.starts_with("<|begin_of_") || tag.starts_with("<|end_of_"))
+                {
+                    continue;
+                }
                 if let Some(pos) = self.stream_buffer.find(tag) {
                     match earliest_stray {
                         None => earliest_stray = Some((pos, tag.len())),
@@ -313,6 +372,11 @@ impl StreamFlow {
         if !self.stream_buffer.is_empty() {
             let mut remaining = std::mem::take(&mut self.stream_buffer);
             for tag in STRAY_TAGS {
+                if self.show_think_tags
+                    && (tag.starts_with("<|begin_of_") || tag.starts_with("<|end_of_"))
+                {
+                    continue;
+                }
                 remaining = remaining.replace(tag, "");
             }
             // Strip any trailing partial or unclosed tag like `<...`
