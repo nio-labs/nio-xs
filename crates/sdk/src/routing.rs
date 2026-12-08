@@ -133,6 +133,79 @@ fn first_existing(candidates: &[PathBuf]) -> Option<PathBuf> {
 
 /// Resolves the primary/secondary GGUF and tokenizer paths for an SDK tier id
 /// (`orca-xs`, `orca-nano`, `orca-mini`, `mink-xs`, `mink-s`, `mink`, `mink-pro`, `owl-xs`, `owl`).
+pub const RHINO_HERD_ROLES: &[&str] = &[
+    "rhino-code",
+    "rhino-sys",
+    "rhino-web",
+    "rhino-sql",
+    "rhino-cli",
+    "rhino-qa",
+    "rhino-think",
+    "rhino-arch",
+    "rhino-math",
+    "rhino-fix",
+    "rhino-test",
+    "rhino-sec",
+];
+
+pub fn rhino_role_gguf_name(role_id: &str, max_tier: bool, is_pro: bool) -> String {
+    let effective = if is_pro && matches!(role_id, "rhino-qa" | "rhino-think" | "rhino-sec") {
+        format!("{role_id}-pro")
+    } else {
+        role_id.to_string()
+    };
+    let size_tag = if max_tier { "4b" } else { "1.7b" };
+    format!("{effective}-{size_tag}-q4_k_m.gguf")
+}
+
+pub fn parse_rhino_route(raw: &str) -> &'static str {
+    let lower = raw.trim().to_ascii_lowercase();
+    for token in lower.split(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_') {
+        if token.is_empty() {
+            continue;
+        }
+        for role in RHINO_HERD_ROLES {
+            if token == *role || token == role.trim_start_matches("rhino-") {
+                return role;
+            }
+        }
+    }
+    "rhino-think"
+}
+
+pub fn rhino_lead_system_prompt() -> &'static str {
+    "You are Rhino Lead, the fast router and coordinator of the Herd of Rhino. Reply with ONLY the single best specialist id from: rhino-code (general coding and algorithms), rhino-sys (Rust, C/C++, systems, concurrency), rhino-web (TypeScript/JS, Python, APIs, JSON), rhino-sql (SQL, regex, data transforms), rhino-cli (Linux, Bash, Git, Docker), rhino-qa (general Q&A, docs, creative writing), rhino-think (deep <think> reasoning, logic, planning), rhino-arch (system architecture and infra debugging), rhino-math (math, invariants, proofs, complexity), rhino-fix (bug diagnosis and minimal patches), rhino-test (unit/integration tests), rhino-sec (security auditing and hardened fixes)."
+}
+
+pub fn system_prompt_for_rhino(role_id: &str) -> &'static str {
+    match role_id {
+        "rhino-lead" => "You are Rhino Lead, the fast router and coordinator of the Herd of Rhino. Answer clearly and concisely.",
+        "rhino-code" => "You are Rhino Code. Write clean, correct, idiomatic code and algorithms with minimal filler.",
+        "rhino-sys" => "You are Rhino Sys. Deliver memory-safe, thread-safe Rust, C, C++, and systems code.",
+        "rhino-web" => "You are Rhino Web. Produce clean TypeScript, JavaScript, Python, API handlers, and valid JSON schemas.",
+        "rhino-sql" => "You are Rhino SQL. Write accurate SQL queries, regular expressions, and data transforms.",
+        "rhino-cli" => "You are Rhino CLI. Provide safe, accurate Linux, Bash, Git, Docker, and DevOps commands.",
+        "rhino-qa" => "You are Rhino QA. Give clear, accurate, well-structured answers, summaries, and writing.",
+        "rhino-think" => "You are Rhino Think. Reason step by step inside <think>...</think> before giving a concise, verified final answer.",
+        "rhino-arch" => "You are Rhino Arch. Break down system architecture, interfaces, failure modes, and trade-offs clearly.",
+        "rhino-math" => "You are Rhino Math. Derive invariants, proofs, edge cases, and complexity bounds inside <think>...</think> before answering.",
+        "rhino-fix" => "You are Rhino Fix. Diagnose root causes from errors or failing tests and emit minimal, verified patches.",
+        "rhino-test" => "You are Rhino Test. Generate thorough unit and integration tests covering edge and boundary cases.",
+        "rhino-sec" => "You are Rhino Sec. Perform thorough threat modeling, security auditing, and hardened remediation.",
+        _ => "You are Rhino Think. Reason step by step inside <think>...</think> before giving a concise, verified final answer.",
+    }
+}
+
+pub fn resolve_rhino_tokenizer(models_dir: &Path) -> PathBuf {
+    first_existing(&[
+        models_dir.join("rhino-tokenizer.json"),
+        models_dir.join("qwen3-tokenizer.json"),
+        models_dir.join("orca-tokenizer.json"),
+        models_dir.join("tokenizer.json"),
+    ])
+    .unwrap_or_else(|| models_dir.join("rhino-tokenizer.json"))
+}
+
 pub fn resolve_tier_paths(models_dir: &Path, tier: &str) -> Result<TierPaths, String> {
     let norm = tier.trim().to_ascii_lowercase();
     let tok_orca = first_existing(&[
@@ -228,6 +301,19 @@ pub fn resolve_tier_paths(models_dir: &Path, tier: &str) -> Result<TierPaths, St
             tokenizer: tok_orca,
             lora_dir: None,
         }),
+        "rhino" | "rhino-pro" | "rhino-max" | "rhino-pro-max" => {
+            let max_tier = matches!(tier, "rhino-max" | "rhino-pro-max");
+            let is_pro = matches!(tier, "rhino-pro" | "rhino-pro-max");
+            Ok(TierPaths {
+                tier_id: tier.to_string(),
+                primary_model: models_dir.join(rhino_role_gguf_name("rhino-lead", max_tier, is_pro)),
+                secondary_model: Some(
+                    models_dir.join(rhino_role_gguf_name("rhino-think", max_tier, is_pro)),
+                ),
+                tokenizer: resolve_rhino_tokenizer(models_dir),
+                lora_dir: None,
+            })
+        }
         _ => Err(format!("Unknown model tier '{tier}'")),
     }
 }
@@ -280,6 +366,21 @@ mod tests {
         assert_eq!(
             parse_guard_verdict("HALLUCINATION: invented API method"),
             (false, Some("invented API method".to_string()))
+        );
+    }
+
+    #[test]
+    fn test_rhino_routing_and_filenames() {
+        assert_eq!(parse_rhino_route("rhino-code"), "rhino-code");
+        assert_eq!(parse_rhino_route("Route: sys\n"), "rhino-sys");
+        assert_eq!(parse_rhino_route("unknown"), "rhino-think");
+        assert_eq!(
+            rhino_role_gguf_name("rhino-sec", false, true),
+            "rhino-sec-pro-1.7b-q4_k_m.gguf"
+        );
+        assert_eq!(
+            rhino_role_gguf_name("rhino-code", true, true),
+            "rhino-code-4b-q4_k_m.gguf"
         );
     }
 }

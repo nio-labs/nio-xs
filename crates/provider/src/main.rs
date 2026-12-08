@@ -6,6 +6,7 @@ use std::sync::Arc;
 mod mink;
 mod orca_xs;
 mod owl_xs;
+mod rhino;
 mod skate_safety;
 mod stream_flow;
 
@@ -859,10 +860,12 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     if matches!(arg.as_deref(), Some("--help" | "-h")) {
         println!(
-            "Usage: nioxs [serve|pull <model>|orca <prompt>|orca-xxs <prompt>|orca-xs <prompt>|orca-s <prompt>|orca-nano <prompt>|orca-mini <prompt>|orca-omni <prompt>|mink <prompt>|mink-s <prompt>|mink-xs <prompt>|owl <prompt>|owl-xs <prompt>|viper <prompt>|beluga <prompt>|blue <prompt>|tiger <prompt>|cheetah <prompt>|fox <prompt>|rabbit <prompt>|mcp|init|undo|history]\n\
+            "Usage: nioxs [serve|pull <model>|rhino <prompt>|rhino-pro <prompt>|orca <prompt>|orca-xxs <prompt>|orca-xs <prompt>|orca-s <prompt>|orca-nano <prompt>|orca-mini <prompt>|orca-omni <prompt>|mink <prompt>|mink-s <prompt>|mink-xs <prompt>|owl <prompt>|owl-xs <prompt>|viper <prompt>|beluga <prompt>|blue <prompt>|tiger <prompt>|cheetah <prompt>|fox <prompt>|rabbit <prompt>|mcp|init|undo|history]\n\
 Commands:\n\
   serve          Start HTTP OpenAI-compatible AI gateway (default)\n\
   pull [model]   Download and verify local MicroLM weights (orca-nano, orca-mini, orca-omni, viper, beluga, blue, tiger, cheetah, fox, rabbit, all)\n\
+  rhino <prompt> Run Herd of Rhino (2×1.7B parallel; --max for 2×4B, --verify, --pro)\n\
+  rhino-pro <prompt> Run Herd of Rhino Pro (shared Herd + uncensored qa-pro/think-pro/sec-pro)\n\
   orca <prompt>  Run Orca Sovereign Pod Fleet (auto-routes lead/pods/reasoners; --tier nano|mini|omni|max|ultra, --verify)\n\
   orca-nano <prompt> Run Orca Nano 0.5B×13 Sovereign Pod Fleet\n\
   orca-mini <prompt> Run Orca Mini 1.5B×13 Sovereign Pod Fleet\n\
@@ -1819,6 +1822,14 @@ Environment: NIOXS_LISTEN (127.0.0.1:7460), NIOXS_DEVICE (auto|cpu|gpu), NIOXS_D
         flow.finish();
         println!();
         return Ok(());
+    }
+    if matches!(arg.as_deref(), Some("rhino")) {
+        let raw_args: Vec<String> = std::env::args().skip(2).collect();
+        return Ok(rhino::run_rhino_cli(false, raw_args).await?);
+    }
+    if matches!(arg.as_deref(), Some("rhino-pro")) {
+        let raw_args: Vec<String> = std::env::args().skip(2).collect();
+        return Ok(rhino::run_rhino_cli(true, raw_args).await?);
     }
     if matches!(arg.as_deref(), Some("orca-xs")) {
         let raw_args: Vec<String> = std::env::args().skip(2).collect();
