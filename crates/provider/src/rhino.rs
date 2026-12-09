@@ -367,18 +367,20 @@ pub async fn run_rhino_cli(is_pro: bool, raw_args: Vec<String>) -> anyhow::Resul
 
     let hide_think = opts.thought_mode == ThoughtMode::Off;
     let max_tokens = opts.max_tokens.unwrap_or(match opts.thought_mode {
-        ThoughtMode::Low | ThoughtMode::Off => 512,
-        ThoughtMode::Medium => 1024,
-        ThoughtMode::High => 2048,
+        ThoughtMode::Low | ThoughtMode::Off => 1024,
+        ThoughtMode::Medium => 2048,
+        ThoughtMode::High => 4096,
     });
     let concise_suffix = match opts.thought_mode {
         ThoughtMode::Low | ThoughtMode::Off => {
-            "\nThink very briefly in 2-4 short sentences. After </think>, write ONLY the direct final answer to the user (no 'Okay, let's' or 'The user wants' meta-commentary, and do not repeat yourself)."
+            "\nKeep your <|begin_of_thought|>...<|end_of_thought|> brief (2-4 sentences). Then write ONLY the direct, concise final answer inside <|begin_of_solution|>...<|end_of_solution|>. Do not explain how you arrived at the answer, do not say 'let me break down', and do not mention 'the user'."
         }
         ThoughtMode::Medium => {
-            "\nAfter </think>, write a clear, direct final answer to the user without meta-commentary or repeating sections."
+            "\nReason inside <|begin_of_thought|>...<|end_of_thought|>, then write ONLY the direct final answer inside <|begin_of_solution|>...<|end_of_solution|> without meta-commentary or repeating your thought steps."
         }
-        ThoughtMode::High => "",
+        ThoughtMode::High => {
+            "\nReason inside <|begin_of_thought|>...<|end_of_thought|>, then write the direct final answer inside <|begin_of_solution|>...<|end_of_solution|>."
+        }
     };
 
     if !opts.verify {
