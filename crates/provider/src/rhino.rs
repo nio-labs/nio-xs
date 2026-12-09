@@ -1,7 +1,7 @@
 //! Herd of Rhino & Rhino Pro CLI runner (`2×1.7B` default & `2×4B` `--max` parallel).
 
 use crate::stream_flow::{FlowMode, StreamFlow};
-use nioxs_engine::AstEngine;
+use nioxs_engine::{AstEngine, DevicePreference};
 use nioxs_sdk::routing::{
     parse_rhino_route, resolve_rhino_tokenizer, rhino_lead_system_prompt, rhino_role_gguf_name,
     system_prompt_for_rhino,
@@ -11,8 +11,9 @@ use std::path::PathBuf;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 enum ThoughtMode {
     #[default]
-    Less,
-    Max,
+    Low,
+    Medium,
+    High,
     Off,
 }
 
@@ -22,17 +23,18 @@ struct RhinoCliOpts {
     verify: bool,
     verbose: bool,
     explicit_role: Option<String>,
-    max_tokens: usize,
+    max_tokens: Option<usize>,
     thought_mode: ThoughtMode,
     thought_budget: Option<i32>,
     flow: FlowMode,
+    device_pref: DevicePreference,
     prompt: String,
 }
 
 fn parse_args(is_pro: bool, raw_args: Vec<String>) -> Result<Option<RhinoCliOpts>, String> {
     if raw_args.is_empty() || raw_args.iter().any(|a| a == "-h" || a == "--help") {
         println!(
-            "Usage: nioxs {} [--max] [--pro] [--verify] [--less-thought|--max-thought|--no-thought] [--max-thought-tokens <N>] [--role <rhino-id>] [--flow <token|burst|paragraph>] [-n <max_tokens>] [-v|--verbose] <prompt>",
+            "Usage: nioxs {} [--max] [--pro] [--verify] [--device <auto|cpu|gpu>] [--gpu] [--cpu] [--auto] [--low-thought|--medium-thought|--high-thought|--no-thought] [--max-thought-tokens <N>] [--role <rhino-id>] [--flow <token|burst|paragraph>] [-n <max_tokens>] [-v|--verbose] <prompt>",
             if is_pro { "rhino-pro" } else { "rhino" }
         );
         return Ok(None);
@@ -44,10 +46,11 @@ fn parse_args(is_pro: bool, raw_args: Vec<String>) -> Result<Option<RhinoCliOpts
         verify: false,
         verbose: false,
         explicit_role: None,
-        max_tokens: 4096,
-        thought_mode: ThoughtMode::Less,
+        max_tokens: None,
+        thought_mode: ThoughtMode::Low,
         thought_budget: None,
         flow: FlowMode::Token,
+        device_pref: DevicePreference::Auto,
         prompt: String::new(),
     };
     let mut parts = Vec::new();
@@ -58,8 +61,11 @@ fn parse_args(is_pro: bool, raw_args: Vec<String>) -> Result<Option<RhinoCliOpts
             "--max" => opts.max_tier = true,
             "--verify" => opts.verify = true,
             "--verbose" | "-v" => opts.verbose = true,
-            "--less-thought" => opts.thought_mode = ThoughtMode::Less,
-            "--max-thought" | "--think" => opts.thought_mode = ThoughtMode::Max,
+            "--low-thought" | "--less-thought" | "--low" => opts.thought_mode = ThoughtMode::Low,
+            "--medium-thought" | "--medium" => opts.thought_mode = ThoughtMode::Medium,
+            "--high-thought" | "--max-thought" | "--think" | "--high" => {
+                opts.thought_mode = ThoughtMode::High
+            }
             "--no-thought" | "--no-think" => opts.thought_mode = ThoughtMode::Off,
             "--max-thought-tokens" => {
                 if let Some(v) = it.next() {
@@ -73,9 +79,17 @@ fn parse_args(is_pro: bool, raw_args: Vec<String>) -> Result<Option<RhinoCliOpts
             }
             "-n" | "--max-tokens" => {
                 if let Some(v) = it.next() {
-                    opts.max_tokens = v.parse::<usize>().unwrap_or(2048);
+                    opts.max_tokens = Some(v.parse::<usize>().unwrap_or(1024));
                 }
             }
+            "--device" => {
+                if let Some(v) = it.next() {
+                    opts.device_pref = DevicePreference::parse(&v);
+                }
+            }
+            "--gpu" => opts.device_pref = DevicePreference::Gpu,
+            "--cpu" => opts.device_pref = DevicePreference::Cpu,
+            "--auto" => opts.device_pref = DevicePreference::Auto,
             "--flow" | "-f" => {
                 if let Some(v) = it.next() {
                     opts.flow = match v.as_str() {
@@ -95,9 +109,20 @@ fn parse_args(is_pro: bool, raw_args: Vec<String>) -> Result<Option<RhinoCliOpts
     Ok(Some(opts))
 }
 
+fn build_rhino_engine(
+    model_path: PathBuf,
+    tokenizer_path: PathBuf,
+    device_pref: DevicePreference,
+) -> AstEngine {
+    let mut engine = AstEngine::from_paths(model_path, tokenizer_path);
+    engine.set_device_preference(device_pref);
+    engine
+}
+
 async fn run_single_turn_streaming(
     model_path: PathBuf,
     tokenizer_path: PathBuf,
+    device_pref: DevicePreference,
     system_prompt: &str,
     user_prompt: &str,
     max_tokens: usize,
@@ -105,12 +130,20 @@ async fn run_single_turn_streaming(
     flow_mode: FlowMode,
     hide_think: bool,
 ) -> anyhow::Result<String> {
-    let engine = AstEngine::from_paths(model_path, tokenizer_path);
+    let engine = build_rhino_engine(model_path, tokenizer_path, device_pref);
     let formatted = format!(
         "<|im_start|>system\n{system_prompt}<|im_end|>\n<|im_start|>user\n{user_prompt}<|im_end|>\n<|im_start|>assistant\n"
     );
     let mut rx = engine
-        .generate_stream(formatted, max_tokens, temperature, 0.9)
+        .generate_stream_with_policy(
+            formatted,
+            max_tokens,
+            temperature,
+            0.9,
+            Some(1.15),
+            Some(256),
+            None,
+        )
         .await?;
     let mut flow = StreamFlow::new(flow_mode);
     flow.set_show_think_tags(!hide_think);
@@ -141,8 +174,17 @@ async fn run_single_turn_streaming(
             continue;
         }
         out.push_str(&chunk);
-        // Stop immediately if the model tries to restart a second <|begin_of_thought|> loop.
-        if out.matches("<|begin_of_thought|>").count() >= 2 {
+        // Stop cleanly once <|end_of_solution|> is reached, a second <|begin_of_thought|> loop starts,
+        // or the post-thought answer begins repeating a previous long line verbatim.
+        if out.contains("<|end_of_solution|>")
+            || out.contains("<|ending_of_solution|>")
+            || out.contains("</solution>")
+            || out.matches("<|begin_of_thought|>").count() >= 2
+        {
+            flow.push(&chunk);
+            break;
+        }
+        if chunk.contains('\n') && has_repeated_post_thought_line(&out) {
             break;
         }
         flow.push(&chunk);
@@ -152,23 +194,67 @@ async fn run_single_turn_streaming(
         flow.push(&first_buf);
     }
     flow.finish();
+    if !has_answer_after_thought(&out) {
+        return Ok(String::new());
+    }
     Ok(out)
+}
+
+fn has_answer_after_thought(out: &str) -> bool {
+    let tail = out
+        .rsplit_once("</think>")
+        .or_else(|| out.rsplit_once("<|end_of_thought|>"))
+        .map(|(_, after)| after)
+        .unwrap_or(out);
+    let stripped = tail
+        .replace("<|begin_of_thought|>", "")
+        .replace("<|end_of_thought|>", "")
+        .replace("<think>", "")
+        .replace("</think>", "");
+    !stripped.trim().is_empty()
+}
+
+fn has_repeated_post_thought_line(out: &str) -> bool {
+    let Some((_, after)) = out
+        .rsplit_once("</think>")
+        .or_else(|| out.rsplit_once("<|end_of_thought|>"))
+    else {
+        return false;
+    };
+    let mut seen = std::collections::HashSet::new();
+    for line in after.lines() {
+        let trimmed = line.trim();
+        if trimmed.len() >= 40 && !seen.insert(trimmed) {
+            return true;
+        }
+    }
+    false
 }
 
 async fn run_single_turn(
     model_path: PathBuf,
     tokenizer_path: PathBuf,
+    device_pref: DevicePreference,
     system_prompt: &str,
     user_prompt: &str,
     max_tokens: usize,
     temperature: f64,
+    suppressed_tokens: Option<Vec<u32>>,
 ) -> anyhow::Result<String> {
-    let engine = AstEngine::from_paths(model_path, tokenizer_path);
+    let engine = build_rhino_engine(model_path, tokenizer_path, device_pref);
     let formatted = format!(
         "<|im_start|>system\n{system_prompt}<|im_end|>\n<|im_start|>user\n{user_prompt}<|im_end|>\n<|im_start|>assistant\n"
     );
     let mut rx = engine
-        .generate_stream(formatted, max_tokens, temperature, 0.9)
+        .generate_stream_with_policy(
+            formatted,
+            max_tokens,
+            temperature,
+            0.9,
+            Some(1.15),
+            Some(256),
+            suppressed_tokens,
+        )
         .await?;
     let mut out = String::new();
     while let Some(chunk) = rx.recv().await {
@@ -231,10 +317,13 @@ pub async fn run_rhino_cli(is_pro: bool, raw_args: Vec<String>) -> anyhow::Resul
         let route_raw = run_single_turn(
             lead_path.clone(),
             tokenizer_path.clone(),
+            opts.device_pref,
             rhino_lead_system_prompt(),
             &opts.prompt,
-            24,
+            6,
             0.0,
+            // Suppress <think>, </think>, and '<' so rhino-lead routes in a few tokens without thinking.
+            Some(vec![151667, 151668, 27]),
         )
         .await
         .unwrap_or_else(|_| "rhino-think".to_string());
@@ -264,13 +353,11 @@ pub async fn run_rhino_cli(is_pro: bool, raw_args: Vec<String>) -> anyhow::Resul
         );
     }
 
-    // Keep llama-cli's built-in reasoning parser off so it doesn't swallow the
-    // initial <|begin_of_thought|> token into `[Start thinking]`.
     // Only set LLAMA_ARG_THINK_BUDGET when explicitly requested via --max-thought-tokens
-    // (setting a small budget with OpenThoughts models causes <|begin_of_thought|> to loop).
+    // (setting LLAMA_ARG_REASONING=off causes Qwen3/OpenThoughts models to emit <|begin_of_thought|> / <|begin_of_solution|> loops).
     // SAFETY: called at CLI startup before spawning any worker threads for inference.
     unsafe {
-        std::env::set_var("LLAMA_ARG_REASONING", "off");
+        std::env::remove_var("LLAMA_ARG_REASONING");
         if let Some(budget) = opts.thought_budget {
             std::env::set_var("LLAMA_ARG_THINK_BUDGET", budget.to_string());
         } else {
@@ -279,10 +366,19 @@ pub async fn run_rhino_cli(is_pro: bool, raw_args: Vec<String>) -> anyhow::Resul
     }
 
     let hide_think = opts.thought_mode == ThoughtMode::Off;
-    let concise_suffix = if opts.thought_mode == ThoughtMode::Max {
-        ""
-    } else {
-        "\nReply directly and concisely to only what the user asked without inventing extra code or tasks."
+    let max_tokens = opts.max_tokens.unwrap_or(match opts.thought_mode {
+        ThoughtMode::Low | ThoughtMode::Off => 512,
+        ThoughtMode::Medium => 1024,
+        ThoughtMode::High => 2048,
+    });
+    let concise_suffix = match opts.thought_mode {
+        ThoughtMode::Low | ThoughtMode::Off => {
+            "\nThink very briefly in 2-4 short sentences. After </think>, write ONLY the direct final answer to the user (no 'Okay, let's' or 'The user wants' meta-commentary, and do not repeat yourself)."
+        }
+        ThoughtMode::Medium => {
+            "\nAfter </think>, write a clear, direct final answer to the user without meta-commentary or repeating sections."
+        }
+        ThoughtMode::High => "",
     };
 
     if !opts.verify {
@@ -290,9 +386,10 @@ pub async fn run_rhino_cli(is_pro: bool, raw_args: Vec<String>) -> anyhow::Resul
         let streamed = run_single_turn_streaming(
             specialist_path,
             tokenizer_path.clone(),
+            opts.device_pref,
             &spec_prompt,
             &opts.prompt,
-            opts.max_tokens,
+            max_tokens,
             0.0,
             opts.flow,
             hide_think,
@@ -309,10 +406,11 @@ pub async fn run_rhino_cli(is_pro: bool, raw_args: Vec<String>) -> anyhow::Resul
                 run_single_turn_streaming(
                     lead_path,
                     tokenizer_path,
+                    opts.device_pref,
                     &lead_prompt,
                     &opts.prompt,
                     256,
-                    0.0,
+                    0.2,
                     opts.flow,
                     hide_think,
                 )
@@ -327,18 +425,22 @@ pub async fn run_rhino_cli(is_pro: bool, raw_args: Vec<String>) -> anyhow::Resul
     let lead_fut = run_single_turn(
         lead_path.clone(),
         tokenizer_path.clone(),
+        opts.device_pref,
         system_prompt_for_rhino("rhino-lead"),
         &opts.prompt,
         256,
         0.2,
+        None,
     );
     let spec_fut = run_single_turn(
         specialist_path,
         tokenizer_path.clone(),
+        opts.device_pref,
         system_prompt_for_rhino(active_role),
         &opts.prompt,
-        opts.max_tokens,
+        max_tokens,
         0.2,
+        None,
     );
     let (lead_res, spec_res) = tokio::join!(lead_fut, spec_fut);
     let mut final_text = spec_res.or(lead_res)?;
@@ -356,10 +458,12 @@ pub async fn run_rhino_cli(is_pro: bool, raw_args: Vec<String>) -> anyhow::Resul
         if let Ok(fixed) = run_single_turn(
             fix_path,
             tokenizer_path,
+            opts.device_pref,
             system_prompt_for_rhino("rhino-fix"),
             &verify_prompt,
-            opts.max_tokens,
+            max_tokens,
             0.0,
+            None,
         )
         .await
         {

@@ -31,14 +31,12 @@ const THINK_OPEN: &[&str] = &[
     "<thought>",
     "<thinking>",
     "<|begin_of_thought|>",
-    "<|begin_of_solution|>",
 ];
 const THINK_CLOSE: &[&str] = &[
     "</think>",
     "</thought>",
     "</thinking>",
     "<|end_of_thought|>",
-    "<|end_of_solution|>",
 ];
 const STRAY_TAGS: &[&str] = &[
     "think />",
@@ -53,6 +51,10 @@ const STRAY_TAGS: &[&str] = &[
     "<|end_of_thought|>",
     "<|begin_of_solution|>",
     "<|end_of_solution|>",
+    "<|beginning_of_solution|>",
+    "<|ending_of_solution|>",
+    "<solution>",
+    "</solution>",
     "<|begin_of_verified_answer|>",
     "<|end_of_verified_answer|>",
     "<|endofanswer|>",
@@ -158,11 +160,9 @@ impl StreamFlow {
                     self.stream_buffer.drain(..pos + tag_len);
                     self.in_think = false;
                     self.open_think_tag = None;
-                    // Allow subsequent <|begin_of_thought|> / <|begin_of_solution|> blocks.
-                    self.think_completed = !matches!(
-                        close_tag.as_str(),
-                        "<|end_of_thought|>" | "<|end_of_solution|>"
-                    );
+                    // Allow subsequent <think> / <|begin_of_thought|> blocks to be parsed as thought
+                    // rather than having their opening tag stripped and leaked into the answer.
+                    self.think_completed = false;
                     continue;
                 }
 
@@ -227,11 +227,6 @@ impl StreamFlow {
             // Regular post-thought response streaming
             let mut earliest_stray = None;
             for tag in STRAY_TAGS {
-                if self.show_think_tags
-                    && (tag.starts_with("<|begin_of_") || tag.starts_with("<|end_of_"))
-                {
-                    continue;
-                }
                 if let Some(pos) = self.stream_buffer.find(tag) {
                     match earliest_stray {
                         None => earliest_stray = Some((pos, tag.len())),
@@ -265,7 +260,7 @@ impl StreamFlow {
     fn longest_matching_prefix(buffer: &str, candidates: &[&str]) -> usize {
         // Walk backward char-by-char to avoid slicing inside multi-byte UTF-8 sequences.
         let chars: Vec<(usize, char)> = buffer.char_indices().collect();
-        let max_chars = chars.len().min(20);
+        let max_chars = chars.len().min(32);
         for n in (1..=max_chars).rev() {
             let byte_start = chars[chars.len() - n].0;
             let suffix = &buffer[byte_start..];
@@ -372,11 +367,6 @@ impl StreamFlow {
         if !self.stream_buffer.is_empty() {
             let mut remaining = std::mem::take(&mut self.stream_buffer);
             for tag in STRAY_TAGS {
-                if self.show_think_tags
-                    && (tag.starts_with("<|begin_of_") || tag.starts_with("<|end_of_"))
-                {
-                    continue;
-                }
                 remaining = remaining.replace(tag, "");
             }
             // Strip any trailing partial or unclosed tag like `<...`

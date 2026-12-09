@@ -3160,20 +3160,31 @@ impl AstMicroEngine {
             let ys = unsafe {
                 std::slice::from_raw_parts(self.scratch.x_q8_k.as_ptr() as *const BlockQ8K, nb)
             };
+            let use_avx2 = is_x86_feature_detected!("avx2")
+                && is_x86_feature_detected!("fma")
+                && is_x86_feature_detected!("f16c");
             Ok(bytes
                 .par_chunks_exact(row_bytes)
                 .map(|row| match out_dtype {
                     12 => {
-                        let xs = unsafe {
-                            std::slice::from_raw_parts(row.as_ptr() as *const BlockQ4K, nb)
-                        };
-                        BlockQ4K::vec_dot(self._embedding_length, xs, ys).unwrap_or(0.0)
+                        if use_avx2 {
+                            unsafe { quants::vec_dot_q4_k_q8_k_avx2(row, &self.scratch.x_q8_k) }
+                        } else {
+                            let xs = unsafe {
+                                std::slice::from_raw_parts(row.as_ptr() as *const BlockQ4K, nb)
+                            };
+                            BlockQ4K::vec_dot(self._embedding_length, xs, ys).unwrap_or(0.0)
+                        }
                     }
                     14 => {
-                        let xs = unsafe {
-                            std::slice::from_raw_parts(row.as_ptr() as *const BlockQ6K, nb)
-                        };
-                        BlockQ6K::vec_dot(self._embedding_length, xs, ys).unwrap_or(0.0)
+                        if use_avx2 {
+                            unsafe { quants::vec_dot_q6_k_q8_k_avx2(row, &self.scratch.x_q8_k) }
+                        } else {
+                            let xs = unsafe {
+                                std::slice::from_raw_parts(row.as_ptr() as *const BlockQ6K, nb)
+                            };
+                            BlockQ6K::vec_dot(self._embedding_length, xs, ys).unwrap_or(0.0)
+                        }
                     }
                     _ => {
                         let xs = unsafe {
@@ -3271,20 +3282,35 @@ impl AstMicroEngine {
                             nb,
                         )
                     };
+                    let use_avx2 = is_x86_feature_detected!("avx2")
+                        && is_x86_feature_detected!("fma")
+                        && is_x86_feature_detected!("f16c");
                     match out_dtype {
                         12 => {
-                            let xs = unsafe {
-                                std::slice::from_raw_parts(slice.as_ptr() as *const BlockQ4K, nb)
-                            };
-                            BlockQ4K::vec_dot(self._embedding_length, xs, ys)
-                                .unwrap_or(f32::NEG_INFINITY)
+                            if use_avx2 {
+                                unsafe {
+                                    quants::vec_dot_q4_k_q8_k_avx2(slice, &self.scratch.x_q8_k)
+                                }
+                            } else {
+                                let xs = unsafe {
+                                    std::slice::from_raw_parts(slice.as_ptr() as *const BlockQ4K, nb)
+                                };
+                                BlockQ4K::vec_dot(self._embedding_length, xs, ys)
+                                    .unwrap_or(f32::NEG_INFINITY)
+                            }
                         }
                         14 => {
-                            let xs = unsafe {
-                                std::slice::from_raw_parts(slice.as_ptr() as *const BlockQ6K, nb)
-                            };
-                            BlockQ6K::vec_dot(self._embedding_length, xs, ys)
-                                .unwrap_or(f32::NEG_INFINITY)
+                            if use_avx2 {
+                                unsafe {
+                                    quants::vec_dot_q6_k_q8_k_avx2(slice, &self.scratch.x_q8_k)
+                                }
+                            } else {
+                                let xs = unsafe {
+                                    std::slice::from_raw_parts(slice.as_ptr() as *const BlockQ6K, nb)
+                                };
+                                BlockQ6K::vec_dot(self._embedding_length, xs, ys)
+                                    .unwrap_or(f32::NEG_INFINITY)
+                            }
                         }
                         _ => {
                             let xs = unsafe {

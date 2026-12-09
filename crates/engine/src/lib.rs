@@ -748,6 +748,28 @@ struct NativeGenerationStats {
     matched_drafts: usize,
 }
 
+fn read_runner_gguf_metadata(model_path: &std::path::Path) -> Result<(usize, usize)> {
+    let file = std::fs::File::open(model_path)
+        .map_err(|e| anyhow!("Failed opening GGUF {:?}: {e}", model_path))?;
+    let mut reader = std::io::BufReader::new(file);
+    let gguf = gguf::GgufModel::read(&mut reader)?;
+    let arch = gguf
+        .metadata
+        .get("general.architecture")
+        .and_then(|v| v.to_string().ok())
+        .unwrap_or_else(|| "llama".to_string());
+    let md_get = |s: &str| -> Result<&gguf::GgufValue> {
+        gguf.metadata
+            .get(&format!("{arch}.{s}"))
+            .or_else(|| gguf.metadata.get(&format!("llama.{s}")))
+            .or_else(|| gguf.metadata.get(&format!("qwen2.{s}")))
+            .ok_or_else(|| anyhow!("missing metadata {arch}.{s}"))
+    };
+    let context_length = (md_get("context_length")?.to_u32()? as usize).min(8192);
+    let block_count = md_get("block_count")?.to_u32()? as usize;
+    Ok((context_length, block_count))
+}
+
 fn stream_runner_stdout(
     mut stdout: std::process::ChildStdout,
     tx: &tokio::sync::mpsc::Sender<String>,
@@ -814,10 +836,12 @@ fn stream_runner_stdout(
                         continue;
                     }
                     if !line_buf.is_empty() {
-                        let _ = tx.blocking_send(format!("{line_buf}\n"));
+                        if tx.blocking_send(format!("{line_buf}\n")).is_err() {
+                            return;
+                        }
                     }
-                } else {
-                    let _ = tx.blocking_send("\n".to_string());
+                } else if tx.blocking_send("\n".to_string()).is_err() {
+                    return;
                 }
                 line_buf.clear();
                 line_flushed = false;
@@ -828,7 +852,9 @@ fn stream_runner_stdout(
             if line_flushed {
                 let mut s = String::with_capacity(4);
                 s.push(ch);
-                let _ = tx.blocking_send(s);
+                if tx.blocking_send(s).is_err() {
+                    return;
+                }
                 continue;
             }
 
@@ -838,7 +864,9 @@ fn stream_runner_stdout(
                     .iter()
                     .any(|p| p.starts_with(trimmed) || trimmed.starts_with(p));
             if !could_be_marker {
-                let _ = tx.blocking_send(std::mem::take(&mut line_buf));
+                if tx.blocking_send(std::mem::take(&mut line_buf)).is_err() {
+                    return;
+                }
                 line_flushed = true;
             }
         }
@@ -1743,7 +1771,11 @@ impl AstEngine {
                 ));
             }
         };
-        self.ensure_loaded().await?;
+        let prompt = self.format_prompt_for_engine(&prompt)?;
+        let runner_bin_opt = (self.device_pref != DevicePreference::Cpu)
+            .then(|| self.gpu_runner_path())
+            .flatten();
+
         // Native vocabulary selection is greedy. Use that same policy for the
         // external runner instead of silently switching to stochastic decoding.
         let mut policy = decoding::DecodingPolicy::for_model(
@@ -1760,37 +1792,97 @@ impl AstEngine {
         if self.model_path.to_string_lossy().contains("orca-xxs") {
             policy.repeat_penalty = 1.15;
         }
-        let prompt = self.format_prompt_for_engine(&prompt)?;
-        let (prompt_tokens, context_limit, total_layers, active_lora_id, active_lora_path) = {
-            let guard = self.bundle.lock().await;
-            let bundle = guard
-                .as_ref()
-                .ok_or_else(|| anyhow!("Model bundle not loaded"))?;
-            let tokens = bundle
-                .tokenizer
-                .encode(prompt.as_str(), false)
-                .map_err(|e| anyhow!("Tokenizer error: {e}"))?
-                .get_ids()
-                .to_vec();
-            (
-                tokens,
-                bundle.engine.context_length(),
-                bundle.engine.block_count,
-                bundle.engine.active_lora_id().map(|s| s.to_string()),
-                bundle.engine.active_lora_path().map(|p| p.to_path_buf()),
-            )
-        };
+        if let Some(rp) = repeat_penalty {
+            policy.repeat_penalty = rp;
+        }
+        if let Some(hw) = history_window {
+            policy.history_window = hw;
+        }
+
+        let (prompt_tokens, context_limit, total_layers, active_lora_id, active_lora_path) =
+            if runner_bin_opt.is_some() {
+                let maybe_loaded = {
+                    let guard = self.bundle.lock().await;
+                    if let Some(bundle) = guard.as_ref() {
+                        let tokens = bundle
+                            .tokenizer
+                            .encode(prompt.as_str(), false)
+                            .map_err(|e| anyhow!("Tokenizer error: {e}"))?
+                            .get_ids()
+                            .to_vec();
+                        Some((
+                            tokens,
+                            bundle.engine.context_length(),
+                            bundle.engine.block_count,
+                            bundle.engine.active_lora_id().map(|s| s.to_string()),
+                            bundle.engine.active_lora_path().map(|p| p.to_path_buf()),
+                        ))
+                    } else {
+                        None
+                    }
+                };
+                if let Some(loaded) = maybe_loaded {
+                    loaded
+                } else {
+                    // Avoid loading AstMicroEngine into RAM when spawning the external runner.
+                    let model_path = self.model_path.clone();
+                    let tokenizer_path = self.tokenizer_path.clone();
+                    let prompt_clone = prompt.clone();
+                    tokio::task::spawn_blocking(move || -> Result<_> {
+                        let (context_limit, total_layers) =
+                            read_runner_gguf_metadata(&model_path)?;
+                        let mut tokenizer = Tokenizer::from_file(&tokenizer_path)
+                            .map_err(|e| anyhow!("Failed loading tokenizer: {e}"))?;
+                        tokenizer.with_padding(None);
+                        let tokens = tokenizer
+                            .encode(prompt_clone.as_str(), false)
+                            .map_err(|e| anyhow!("Tokenizer error: {e}"))?
+                            .get_ids()
+                            .to_vec();
+                        Ok((tokens, context_limit, total_layers, None, None))
+                    })
+                    .await??
+                }
+            } else {
+                self.ensure_loaded().await?;
+                let guard = self.bundle.lock().await;
+                let bundle = guard
+                    .as_ref()
+                    .ok_or_else(|| anyhow!("Model bundle not loaded"))?;
+                let tokens = bundle
+                    .tokenizer
+                    .encode(prompt.as_str(), false)
+                    .map_err(|e| anyhow!("Tokenizer error: {e}"))?
+                    .get_ids()
+                    .to_vec();
+                (
+                    tokens,
+                    bundle.engine.context_length(),
+                    bundle.engine.block_count,
+                    bundle.engine.active_lora_id().map(|s| s.to_string()),
+                    bundle.engine.active_lora_path().map(|p| p.to_path_buf()),
+                )
+            };
         let max_tokens = output_budget(prompt_tokens.len(), context_limit, max_tokens)?;
         let (tx, rx) = mpsc::channel(64);
 
-        if let Some(runner_bin) = self.gpu_runner_path() {
+        if let Some(runner_bin) = runner_bin_opt {
             let active_dev = self.active_device();
-            let wants_runner = self.device_pref != DevicePreference::Cpu;
+            let wants_runner = true;
             if wants_runner {
                 let model_path = self.model_path.clone();
-                // Match the native runtime's context limit, including the
-                // model's declared maximum, for every companion.
-                let context_size = context_limit.to_string();
+                // Scope dynamic context sizing to rhino-lead so other models keep full context_limit.
+                let needed_ctx = if model_path.to_string_lossy().contains("rhino-lead") {
+                    prompt_tokens
+                        .len()
+                        .saturating_add(max_tokens)
+                        .saturating_add(64)
+                        .next_power_of_two()
+                        .clamp(512, context_limit)
+                } else {
+                    context_limit
+                };
+                let context_size = needed_ctx.to_string();
                 let gpu_layers = if active_dev.is_gpu() {
                     active_dev.recommended_gpu_layers(total_layers)
                 } else if self.device_pref == DevicePreference::Gpu {
@@ -1822,7 +1914,17 @@ impl AstEngine {
                     }
                 }
 
+                let runner_suppressed = suppressed_tokens.clone();
                 tokio::task::spawn_blocking(move || {
+                    let threads = std::env::var("NIOXS_THREADS")
+                        .ok()
+                        .and_then(|v| v.parse::<usize>().ok())
+                        .filter(|&n| n > 0)
+                        .unwrap_or_else(|| {
+                            std::thread::available_parallelism()
+                                .map(|n| n.get().min(6))
+                                .unwrap_or(4)
+                        });
                     let mut cmd = std::process::Command::new(&runner_bin);
                     cmd.args([
                         "-m",
@@ -1833,6 +1935,8 @@ impl AstEngine {
                         &max_tokens.to_string(),
                         "-c",
                         &context_size,
+                        "-t",
+                        &threads.to_string(),
                         "-ngl",
                         &ngl_arg,
                         "--no-display-prompt",
@@ -1865,6 +1969,11 @@ impl AstEngine {
                         }
                     }
                     cmd.args(policy.runner_args_with_sampling(temperature, top_p));
+                    if let Some(tokens) = runner_suppressed {
+                        for token in tokens {
+                            cmd.args(["--logit-bias", &format!("{token}-inf")]);
+                        }
+                    }
                     if let Some(lib_dir) = runner_bin.parent().filter(|p| !p.as_os_str().is_empty())
                     {
                         let existing = std::env::var_os("LD_LIBRARY_PATH").unwrap_or_default();
@@ -1886,6 +1995,9 @@ impl AstEngine {
                         Ok(mut child) => {
                             if let Some(stdout) = child.stdout.take() {
                                 stream_runner_stdout(stdout, &tx);
+                            }
+                            if tx.is_closed() {
+                                let _ = child.kill();
                             }
                             let _ = child.wait();
                         }
