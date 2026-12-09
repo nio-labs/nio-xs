@@ -177,7 +177,9 @@ async fn run_single_turn_streaming(
         // Stop cleanly once <|end_of_solution|> is reached, a second <|begin_of_thought|> loop starts,
         // or the post-thought answer begins repeating a previous long line verbatim.
         if out.contains("<|end_of_solution|>")
+            || out.contains("</|end_of_solution|>")
             || out.contains("<|ending_of_solution|>")
+            || out.contains("</|ending_of_solution|>")
             || out.contains("</solution>")
             || out.matches("<|begin_of_thought|>").count() >= 2
         {
