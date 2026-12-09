@@ -19,6 +19,7 @@ enum ThoughtMode {
 
 struct RhinoCliOpts {
     is_pro: bool,
+    flash_tier: bool,
     max_tier: bool,
     verify: bool,
     verbose: bool,
@@ -34,7 +35,7 @@ struct RhinoCliOpts {
 fn parse_args(is_pro: bool, raw_args: Vec<String>) -> Result<Option<RhinoCliOpts>, String> {
     if raw_args.is_empty() || raw_args.iter().any(|a| a == "-h" || a == "--help") {
         println!(
-            "Usage: nioxs {} [--max] [--pro] [--verify] [--device <auto|cpu|gpu>] [--gpu] [--cpu] [--auto] [--low-thought|--medium-thought|--high-thought|--no-thought] [--max-thought-tokens <N>] [--role <rhino-id>] [--flow <token|burst|paragraph>] [-n <max_tokens>] [-v|--verbose] <prompt>",
+            "Usage: nioxs {} [--flash] [--max] [--pro] [--verify] [--device <auto|cpu|gpu>] [--gpu] [--cpu] [--auto] [--low-thought|--medium-thought|--high-thought|--no-thought] [--max-thought-tokens <N>] [--role <rhino-id>] [--flow <token|burst|paragraph>] [-n <max_tokens>] [-v|--verbose] <prompt>",
             if is_pro { "rhino-pro" } else { "rhino" }
         );
         return Ok(None);
@@ -42,6 +43,7 @@ fn parse_args(is_pro: bool, raw_args: Vec<String>) -> Result<Option<RhinoCliOpts
 
     let mut opts = RhinoCliOpts {
         is_pro,
+        flash_tier: false,
         max_tier: false,
         verify: false,
         verbose: false,
@@ -58,7 +60,14 @@ fn parse_args(is_pro: bool, raw_args: Vec<String>) -> Result<Option<RhinoCliOpts
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "--pro" => opts.is_pro = true,
-            "--max" => opts.max_tier = true,
+            "--flash" => {
+                opts.flash_tier = true;
+                opts.max_tier = false;
+            }
+            "--max" => {
+                opts.max_tier = true;
+                opts.flash_tier = false;
+            }
             "--verify" => opts.verify = true,
             "--verbose" | "-v" => opts.verbose = true,
             "--low-thought" | "--less-thought" | "--low" => opts.thought_mode = ThoughtMode::Low,
@@ -271,11 +280,13 @@ pub async fn run_rhino_cli(is_pro: bool, raw_args: Vec<String>) -> anyhow::Resul
     };
 
     let mut fleet_prefixes: Vec<String> = vec!["rhino-tokenizer".to_string()];
-    let (fleet_name, base_pods): (&str, &[&str]) = match (opts.is_pro, opts.max_tier) {
-        (false, false) => ("Rhino fleet", &["rhino-lead-1.7b", "rhino-think-1.7b"]),
-        (true, false) => ("Rhino Pro fleet", &["rhino-lead-1.7b", "rhino-think-pro-1.7b"]),
-        (false, true) => ("Rhino Max fleet", &["rhino-lead-4b", "rhino-think-4b"]),
-        (true, true) => ("Rhino Pro Max fleet", &["rhino-lead-4b", "rhino-think-pro-4b"]),
+    let (fleet_name, base_pods): (&str, &[&str]) = match (opts.is_pro, opts.max_tier, opts.flash_tier) {
+        (false, false, true) => ("Rhino Flash fleet", &["rhino-lead-0.6b", "rhino-think-1.7b"]),
+        (true, false, true) => ("Rhino Pro Flash fleet", &["rhino-lead-0.6b", "rhino-think-pro-1.7b"]),
+        (false, false, false) => ("Rhino fleet", &["rhino-lead-1.7b", "rhino-think-1.7b"]),
+        (true, false, false) => ("Rhino Pro fleet", &["rhino-lead-1.7b", "rhino-think-pro-1.7b"]),
+        (false, true, _) => ("Rhino Max fleet", &["rhino-lead-4b", "rhino-think-4b"]),
+        (true, true, _) => ("Rhino Pro Max fleet", &["rhino-lead-4b", "rhino-think-pro-4b"]),
     };
     fleet_prefixes.extend(base_pods.iter().map(|s| (*s).to_string()));
     if let Some(ref explicit) = opts.explicit_role {
@@ -299,7 +310,12 @@ pub async fn run_rhino_cli(is_pro: bool, raw_args: Vec<String>) -> anyhow::Resul
         );
     }
 
-    let lead_path = models_dir.join(rhino_role_gguf_name("rhino-lead", opts.max_tier, opts.is_pro));
+    let lead_filename = if opts.flash_tier {
+        "rhino-lead-0.6b-q4_k_m.gguf".to_string()
+    } else {
+        rhino_role_gguf_name("rhino-lead", opts.max_tier, opts.is_pro)
+    };
+    let lead_path = models_dir.join(&lead_filename);
     if !lead_path.is_file() {
         anyhow::bail!(
             "Missing Rhino Lead model: {} (place GGUFs in {})",
@@ -348,7 +364,13 @@ pub async fn run_rhino_cli(is_pro: bool, raw_args: Vec<String>) -> anyhow::Resul
     }
 
     if opts.verbose {
-        let tier_label = if opts.max_tier { "4B --max" } else { "1.7B" };
+        let tier_label = if opts.max_tier {
+            "4B --max"
+        } else if opts.flash_tier {
+            "0.6B+1.7B --flash"
+        } else {
+            "1.7B"
+        };
         let mode_label = if opts.is_pro { "Rhino Pro" } else { "Rhino" };
         eprintln!(
             "\x1b[1;36m[{mode_label} {tier_label}]\x1b[0m parallel pair: rhino-lead + {active_role}"
