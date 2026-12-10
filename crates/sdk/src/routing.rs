@@ -154,8 +154,34 @@ pub fn rhino_role_gguf_name(role_id: &str, max_tier: bool, is_pro: bool) -> Stri
     } else {
         role_id.to_string()
     };
-    let size_tag = if max_tier { "4b" } else { "1.7b" };
+    let size_tag = if max_tier && matches!(role_id, "rhino-lead" | "rhino-think") {
+        "4b"
+    } else {
+        "1.7b"
+    };
     format!("{effective}-{size_tag}-q4_k_m.gguf")
+}
+
+/// Returns all GGUF model stems for a Rhino tier (`lead` + all 12 herd specialists).
+/// Pro overrides (`-qa-pro`, `-think-pro`, `-sec-pro`) are included only when `is_pro` is true.
+pub fn rhino_fleet_stems(flash_tier: bool, max_tier: bool, is_pro: bool) -> Vec<String> {
+    let lead = if flash_tier {
+        "rhino-lead-0.6b".to_string()
+    } else {
+        rhino_role_gguf_name("rhino-lead", max_tier, is_pro)
+            .trim_end_matches("-q4_k_m.gguf")
+            .to_string()
+    };
+    let mut stems = vec![lead];
+    for role in RHINO_HERD_ROLES {
+        let stem = rhino_role_gguf_name(role, max_tier, is_pro)
+            .trim_end_matches("-q4_k_m.gguf")
+            .to_string();
+        if !stems.contains(&stem) {
+            stems.push(stem);
+        }
+    }
+    stems
 }
 
 pub fn parse_rhino_route(raw: &str) -> &'static str {
@@ -177,7 +203,30 @@ pub fn parse_rhino_route(raw: &str) -> &'static str {
 }
 
 pub fn rhino_lead_system_prompt() -> &'static str {
-    "You are Rhino Lead, the fast router and coordinator of the Herd of Rhino. Reply with ONLY the single best specialist id from: rhino-code (general coding and algorithms), rhino-sys (Rust, C/C++, systems, concurrency), rhino-web (TypeScript/JS, Python, APIs, JSON), rhino-sql (SQL, regex, data transforms), rhino-cli (Linux, Bash, Git, Docker), rhino-qa (general Q&A, docs, creative writing), rhino-think (deep <think> reasoning, logic, planning), rhino-arch (system architecture and infra debugging), rhino-math (math, invariants, proofs, complexity), rhino-fix (bug diagnosis and minimal patches), rhino-test (unit/integration tests), rhino-sec (security auditing and hardened fixes)."
+    "You are Rhino Lead, a classifier that routes each user request to the single best specialist ID.\n\
+Specialist IDs:\n\
+- rhino-code: general coding, algorithms, Python/Java/Go/JS functions, data structures\n\
+- rhino-sys: Rust, C, C++, systems programming, concurrency, memory\n\
+- rhino-web: TypeScript, React/Vue, HTTP APIs, JSON schemas\n\
+- rhino-sql: SQL queries, regex, parsing, data transforms\n\
+- rhino-cli: Linux, Bash, Git, Docker, DevOps commands\n\
+- rhino-qa: general knowledge Q&A, explanations, writing, summaries\n\
+- rhino-think: multi-step logic, puzzles, planning, deep reasoning\n\
+- rhino-arch: system architecture, distributed systems, infra debugging\n\
+- rhino-math: math, proofs, equations, complexity bounds\n\
+- rhino-fix: debugging errors, stack traces, fixing broken code\n\
+- rhino-test: writing unit or integration tests\n\
+- rhino-sec: security audits, vulnerabilities, exploit analysis, hardening\n\n\
+Examples:\n\
+User: write a python function to reverse a linked list\n\
+Answer: rhino-code\n\
+User: write a SQL query to find duplicate emails\n\
+Answer: rhino-sql\n\
+User: what is the capital of Spain?\n\
+Answer: rhino-qa\n\
+User: audit this JWT verification code for vulnerabilities\n\
+Answer: rhino-sec\n\n\
+Reply with ONLY the specialist suffix after rhino-."
 }
 
 pub fn system_prompt_for_rhino(role_id: &str) -> &'static str {
@@ -304,12 +353,21 @@ pub fn resolve_tier_paths(models_dir: &Path, tier: &str) -> Result<TierPaths, St
             tokenizer: tok_orca,
             lora_dir: None,
         }),
-        "rhino" | "rhino-pro" | "rhino-max" | "rhino-pro-max" => {
-            let max_tier = matches!(tier, "rhino-max" | "rhino-pro-max");
-            let is_pro = matches!(tier, "rhino-pro" | "rhino-pro-max");
+        "rhino-flash" | "rhino-pro-flash" | "rhino" | "rhino-pro" | "rhino-max" | "rhino-pro-max" => {
+            let flash_tier = matches!(norm.as_str(), "rhino-flash" | "rhino-pro-flash");
+            let max_tier = matches!(norm.as_str(), "rhino-max" | "rhino-pro-max");
+            let is_pro = matches!(
+                norm.as_str(),
+                "rhino-pro-flash" | "rhino-pro" | "rhino-pro-max"
+            );
+            let lead_name = if flash_tier {
+                "rhino-lead-0.6b-q4_k_m.gguf".to_string()
+            } else {
+                rhino_role_gguf_name("rhino-lead", max_tier, is_pro)
+            };
             Ok(TierPaths {
-                tier_id: tier.to_string(),
-                primary_model: models_dir.join(rhino_role_gguf_name("rhino-lead", max_tier, is_pro)),
+                tier_id: norm,
+                primary_model: models_dir.join(lead_name),
                 secondary_model: Some(
                     models_dir.join(rhino_role_gguf_name("rhino-think", max_tier, is_pro)),
                 ),
@@ -382,8 +440,23 @@ mod tests {
             "rhino-sec-pro-1.7b-q4_k_m.gguf"
         );
         assert_eq!(
+            rhino_role_gguf_name("rhino-lead", true, false),
+            "rhino-lead-4b-q4_k_m.gguf"
+        );
+        assert_eq!(
+            rhino_role_gguf_name("rhino-think", true, true),
+            "rhino-think-pro-4b-q4_k_m.gguf"
+        );
+        assert_eq!(
             rhino_role_gguf_name("rhino-code", true, true),
-            "rhino-code-4b-q4_k_m.gguf"
+            "rhino-code-1.7b-q4_k_m.gguf"
+        );
+        let base_stems = rhino_fleet_stems(false, false, false);
+        assert!(!base_stems.iter().any(|s| s.contains("-pro")));
+        let pro_stems = rhino_fleet_stems(false, false, true);
+        assert_eq!(
+            pro_stems.iter().filter(|s| s.contains("-pro")).count(),
+            3
         );
     }
 }

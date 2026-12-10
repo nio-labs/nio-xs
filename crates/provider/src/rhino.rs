@@ -3,8 +3,8 @@
 use crate::stream_flow::{FlowMode, StreamFlow};
 use nioxs_engine::{AstEngine, DevicePreference};
 use nioxs_sdk::routing::{
-    parse_rhino_route, resolve_rhino_tokenizer, rhino_lead_system_prompt, rhino_role_gguf_name,
-    system_prompt_for_rhino,
+    parse_rhino_route, resolve_rhino_tokenizer, rhino_fleet_stems, rhino_lead_system_prompt,
+    rhino_role_gguf_name, system_prompt_for_rhino,
 };
 use std::path::PathBuf;
 
@@ -264,13 +264,14 @@ async fn run_single_turn(
     device_pref: DevicePreference,
     system_prompt: &str,
     user_prompt: &str,
+    assistant_prefill: &str,
     max_tokens: usize,
     temperature: f64,
     suppressed_tokens: Option<Vec<u32>>,
 ) -> anyhow::Result<String> {
     let engine = build_rhino_engine(model_path, tokenizer_path, device_pref);
     let formatted = format!(
-        "<|im_start|>system\n{system_prompt}<|im_end|>\n<|im_start|>user\n{user_prompt}<|im_end|>\n<|im_start|>assistant\n"
+        "<|im_start|>system\n{system_prompt}<|im_end|>\n<|im_start|>user\n{user_prompt}<|im_end|>\n<|im_start|>assistant\n{assistant_prefill}"
     );
     let mut rx = engine
         .generate_stream_with_policy(
@@ -296,15 +297,15 @@ pub async fn run_rhino_cli(is_pro: bool, raw_args: Vec<String>) -> anyhow::Resul
     };
 
     let mut fleet_prefixes: Vec<String> = vec!["rhino-tokenizer".to_string()];
-    let (fleet_name, base_pods): (&str, &[&str]) = match (opts.is_pro, opts.max_tier, opts.flash_tier) {
-        (false, false, true) => ("Rhino Flash fleet", &["rhino-lead-0.6b", "rhino-think-1.7b"]),
-        (true, false, true) => ("Rhino Pro Flash fleet", &["rhino-lead-0.6b", "rhino-think-pro-1.7b"]),
-        (false, false, false) => ("Rhino fleet", &["rhino-lead-1.7b", "rhino-think-1.7b"]),
-        (true, false, false) => ("Rhino Pro fleet", &["rhino-lead-1.7b", "rhino-think-pro-1.7b"]),
-        (false, true, _) => ("Rhino Max fleet", &["rhino-lead-4b", "rhino-think-4b"]),
-        (true, true, _) => ("Rhino Pro Max fleet", &["rhino-lead-4b", "rhino-think-pro-4b"]),
+    let fleet_name: &str = match (opts.is_pro, opts.max_tier, opts.flash_tier) {
+        (false, false, true) => "Rhino Flash fleet",
+        (true, false, true) => "Rhino Pro Flash fleet",
+        (false, false, false) => "Rhino fleet",
+        (true, false, false) => "Rhino Pro fleet",
+        (false, true, _) => "Rhino Max fleet",
+        (true, true, _) => "Rhino Pro Max fleet",
     };
-    fleet_prefixes.extend(base_pods.iter().map(|s| (*s).to_string()));
+    fleet_prefixes.extend(rhino_fleet_stems(opts.flash_tier, opts.max_tier, opts.is_pro));
     if let Some(ref explicit) = opts.explicit_role {
         let role = parse_rhino_route(explicit);
         let role_stem = rhino_role_gguf_name(role, opts.max_tier, opts.is_pro)
@@ -340,6 +341,7 @@ pub async fn run_rhino_cli(is_pro: bool, raw_args: Vec<String>) -> anyhow::Resul
         );
     }
 
+    let mut routed_raw = None;
     let target_role = if let Some(ref explicit) = opts.explicit_role {
         parse_rhino_route(explicit)
     } else if matches!(
@@ -348,20 +350,24 @@ pub async fn run_rhino_cli(is_pro: bool, raw_args: Vec<String>) -> anyhow::Resul
     ) {
         "rhino-lead"
     } else {
-        let route_raw = run_single_turn(
+        let route_suffix = run_single_turn(
             lead_path.clone(),
             tokenizer_path.clone(),
             opts.device_pref,
             rhino_lead_system_prompt(),
             &opts.prompt,
-            6,
+            "<think>\n</think>\n\nrhino-",
+            4,
             0.0,
-            // Suppress <think>, </think>, and '<' so rhino-lead routes in a few tokens without thinking.
+            // Suppress <think>, </think>, and '<' so rhino-lead completes the specialist suffix in 1-2 tokens.
             Some(vec![151667, 151668, 27]),
         )
         .await
-        .unwrap_or_else(|_| "rhino-think".to_string());
-        parse_rhino_route(&route_raw)
+        .unwrap_or_else(|_| "think".to_string());
+        let combined = format!("rhino-{}", route_suffix.trim());
+        let parsed = parse_rhino_route(&combined);
+        routed_raw = Some(combined);
+        parsed
     };
 
     let mut specialist_path =
@@ -388,8 +394,12 @@ pub async fn run_rhino_cli(is_pro: bool, raw_args: Vec<String>) -> anyhow::Resul
             "1.7B"
         };
         let mode_label = if opts.is_pro { "Rhino Pro" } else { "Rhino" };
+        let route_note = routed_raw
+            .as_deref()
+            .map(|r| format!(" (routed={target_role}, raw={:?})", r.trim()))
+            .unwrap_or_default();
         eprintln!(
-            "\x1b[1;36m[{mode_label} {tier_label}]\x1b[0m parallel pair: rhino-lead + {active_role}"
+            "\x1b[1;36m[{mode_label} {tier_label}]\x1b[0m parallel pair: rhino-lead + {active_role}{route_note}"
         );
     }
 
@@ -470,6 +480,7 @@ pub async fn run_rhino_cli(is_pro: bool, raw_args: Vec<String>) -> anyhow::Resul
         opts.device_pref,
         system_prompt_for_rhino("rhino-lead"),
         &opts.prompt,
+        "",
         256,
         0.2,
         None,
@@ -480,6 +491,7 @@ pub async fn run_rhino_cli(is_pro: bool, raw_args: Vec<String>) -> anyhow::Resul
         opts.device_pref,
         system_prompt_for_rhino(active_role),
         &opts.prompt,
+        "",
         max_tokens,
         0.2,
         None,
@@ -503,6 +515,7 @@ pub async fn run_rhino_cli(is_pro: bool, raw_args: Vec<String>) -> anyhow::Resul
             opts.device_pref,
             system_prompt_for_rhino("rhino-fix"),
             &verify_prompt,
+            "",
             max_tokens,
             0.0,
             None,

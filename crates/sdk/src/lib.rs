@@ -23,8 +23,10 @@ use nioxs_artifacts::{
 };
 use nioxs_engine::{AstEngine, DevicePreference};
 use routing::{
-    TierPaths, compact_verify_issue, lead_system_prompt, parse_lead_route, pod_gguf_path,
-    resolve_lora_path, resolve_orca_xs_dir, resolve_tier_paths, system_prompt_for_pod,
+    TierPaths, compact_verify_issue, lead_system_prompt, parse_lead_route, parse_rhino_route,
+    pod_gguf_path, resolve_lora_path, resolve_orca_xs_dir, resolve_tier_paths,
+    rhino_lead_system_prompt, rhino_role_gguf_name, system_prompt_for_pod,
+    system_prompt_for_rhino,
 };
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -368,6 +370,39 @@ impl NioSdk {
                 exec_model = sec.clone();
             }
             system_prompt = system_prompt_for_pod(pod).to_string();
+        } else if loaded.tier_id.starts_with("rhino") {
+            let mut lead_engine =
+                AstEngine::from_paths(loaded.primary_model.clone(), loaded.tokenizer.clone());
+            lead_engine.set_device_preference(self.device_pref.into());
+            let route_prompt = format!(
+                "<|im_start|>system\n{}<|im_end|>\n<|im_start|>user\n{prompt}<|im_end|>\n<|im_start|>assistant\n<think>\n</think>\n\nrhino-",
+                rhino_lead_system_prompt()
+            );
+            let mut raw_route = String::from("rhino-");
+            if let Ok(mut rx) = lead_engine.generate_stream(route_prompt, 4, 0.0, 0.9).await {
+                while let Some(tok) = rx.recv().await {
+                    raw_route.push_str(&tok);
+                }
+            }
+            let role = parse_rhino_route(&raw_route);
+            routed_pod = Some(role.to_string());
+            let max_tier = matches!(loaded.tier_id.as_str(), "rhino-max" | "rhino-pro-max");
+            let is_pro = matches!(
+                loaded.tier_id.as_str(),
+                "rhino-pro-flash" | "rhino-pro" | "rhino-pro-max"
+            );
+            let role_path = if loaded.tier_id.ends_with("-flash") && role == "rhino-lead" {
+                loaded.primary_model.clone()
+            } else {
+                self.models_dir
+                    .join(rhino_role_gguf_name(role, max_tier, is_pro))
+            };
+            if role_path.is_file() {
+                exec_model = role_path;
+            } else if let Some(sec) = &loaded.secondary_model {
+                exec_model = sec.clone();
+            }
+            system_prompt = system_prompt_for_rhino(role).to_string();
         } else if loaded.tier_id.starts_with("mink") {
             if let Some(builder) = &loaded.secondary_model {
                 if builder.is_file() && prompt.len() > 80 {

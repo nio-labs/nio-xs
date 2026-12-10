@@ -1064,6 +1064,15 @@ Environment: NIOXS_LISTEN (127.0.0.1:7460), NIOXS_DEVICE (auto|cpu|gpu), NIOXS_D
             return Ok(());
         }
         let lowered = model_target.trim().to_ascii_lowercase();
+        let rhino_owned: Vec<String> = match lowered.as_str() {
+            "rhino-flash" => nioxs_sdk::routing::rhino_fleet_stems(true, false, false),
+            "rhino-pro-flash" => nioxs_sdk::routing::rhino_fleet_stems(true, false, true),
+            "rhino" => nioxs_sdk::routing::rhino_fleet_stems(false, false, false),
+            "rhino-pro" => nioxs_sdk::routing::rhino_fleet_stems(false, false, true),
+            "rhino-max" => nioxs_sdk::routing::rhino_fleet_stems(false, true, false),
+            "rhino-pro-max" => nioxs_sdk::routing::rhino_fleet_stems(false, true, true),
+            _ => Vec::new(),
+        };
         let (fleet_prefixes, manifest_tag): (Vec<&str>, Option<(&str, &str)>) =
             match lowered.as_str() {
                 "orca" | "orca-mini" => (vec!["orca-mini"], None),
@@ -1080,22 +1089,12 @@ Environment: NIOXS_LISTEN (127.0.0.1:7460), NIOXS_DEVICE (auto|cpu|gpu), NIOXS_D
                 "atlas-core" => (vec!["atlas-core-"], None),
                 "mink-s" => (vec!["mink-s-reflex"], None),
                 "mink" => (vec!["mink-"], None),
-                "rhino" => (
-                    vec!["rhino-tokenizer", "rhino-lead-1.7b", "rhino-think-1.7b"],
-                    None,
-                ),
-                "rhino-pro" => (
-                    vec!["rhino-tokenizer", "rhino-lead-1.7b", "rhino-think-pro-1.7b"],
-                    None,
-                ),
-                "rhino-max" => (
-                    vec!["rhino-tokenizer", "rhino-lead-4b", "rhino-think-4b"],
-                    None,
-                ),
-                "rhino-pro-max" => (
-                    vec!["rhino-tokenizer", "rhino-lead-4b", "rhino-think-pro-4b"],
-                    None,
-                ),
+                "rhino" | "rhino-flash" | "rhino-pro" | "rhino-pro-flash" | "rhino-max"
+                | "rhino-pro-max" => {
+                    let mut prefs = vec!["rhino-tokenizer"];
+                    prefs.extend(rhino_owned.iter().map(String::as_str));
+                    (prefs, None)
+                }
                 "health-wellness" => (
                     vec!["health"],
                     Some(("wave1_bundle_manifest.json", "v0.6.1")),
