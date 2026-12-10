@@ -2054,6 +2054,7 @@ impl AstEngine {
                         "--simple-io",
                         "-st",
                         "--log-disable",
+                        "--no-warmup",
                         "--repeat-penalty",
                         "1.15",
                     ]);
