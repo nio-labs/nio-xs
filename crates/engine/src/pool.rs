@@ -392,6 +392,17 @@ pub enum GemvTask {
         n_cols: usize,
         dtype: u32,
     },
+    GenericLinearBatch {
+        out_ptrs_ptr: usize,
+        weight_ptr: usize,
+        x_f32_ptrs_ptr: usize,
+        x_q8_k_ptrs_ptr: usize,
+        x_q8_0_ptrs_ptr: usize,
+        batch_len: usize,
+        n_rows: usize,
+        n_cols: usize,
+        dtype: u32,
+    },
     VocabQ5K {
         weight_ptr: usize,
         x_q8_k_ptr: usize,
@@ -417,6 +428,9 @@ impl GemvTask {
             GemvTask::GenericLinear { n_rows, .. } => *n_rows >= 512,
             GemvTask::GenericLinear2Tokens { n_rows, .. } => *n_rows >= 512,
             GemvTask::GenericLinear3Tokens { n_rows, .. } => *n_rows >= 512,
+            GemvTask::GenericLinearBatch {
+                n_rows, batch_len, ..
+            } => (*n_rows).saturating_mul(*batch_len) >= 512,
             GemvTask::Attention { seq_len, .. } => *seq_len >= 128,
             _ => true,
         }
@@ -2053,6 +2067,15 @@ impl GemvTask {
                             }
                         }
                     }
+                    #[cfg(has_zig_kernels)]
+                    13 if crate::zig_ffi::zig_simd_supported() => {
+                        let nb = n_cols / 256;
+                        let ys = x_q8_k_ptr as *const crate::quants::BlockQ8_K;
+                        for r in start_r..end_r {
+                            let r_ptr = (weight_ptr as *const u8).add(r * row_bytes);
+                            out[r] = crate::zig_ffi::nio_zig_vec_dot_q5_k_q8_k(r_ptr, ys, nb);
+                        }
+                    }
                     13 => {
                         use candle_core::quantized::k_quants::{BlockQ5K, BlockQ8K, GgmlType};
                         let ys =
@@ -2282,6 +2305,21 @@ impl GemvTask {
                             }
                         }
                     }
+                    #[cfg(has_zig_kernels)]
+                    13 if crate::zig_ffi::zig_simd_supported() => {
+                        let nb = n_cols / 256;
+                        let ys0 = x0_q8_k_ptr as *const crate::quants::BlockQ8_K;
+                        let ys1 = x1_q8_k_ptr as *const crate::quants::BlockQ8_K;
+                        for r in start_r..end_r {
+                            let r_ptr = (weight_ptr as *const u8).add(r * row_bytes);
+                            let (mut v0, mut v1) = (0.0f32, 0.0f32);
+                            crate::zig_ffi::nio_zig_vec_dot_q5_k_q8_k_2tok(
+                                r_ptr, ys0, ys1, nb, &mut v0, &mut v1,
+                            );
+                            out0[r] = v0;
+                            out1[r] = v1;
+                        }
+                    }
                     13 => {
                         use candle_core::quantized::k_quants::{BlockQ5K, BlockQ8K, GgmlType};
                         let ys0 = std::slice::from_raw_parts(
@@ -2499,26 +2537,75 @@ impl GemvTask {
 
                 match dtype {
                     12 => {
-                        use candle_core::quantized::k_quants::{BlockQ4K, BlockQ8K, GgmlType};
-                        let ys0 = std::slice::from_raw_parts(
-                            x0_q8_k_ptr as *const BlockQ8K,
-                            n_cols / 256,
-                        );
-                        let ys1 = std::slice::from_raw_parts(
-                            x1_q8_k_ptr as *const BlockQ8K,
-                            n_cols / 256,
-                        );
-                        let ys2 = std::slice::from_raw_parts(
-                            x2_q8_k_ptr as *const BlockQ8K,
-                            n_cols / 256,
-                        );
+                        if is_x86_feature_detected!("avx2")
+                            && is_x86_feature_detected!("fma")
+                            && is_x86_feature_detected!("f16c")
+                        {
+                            let ys0 = std::slice::from_raw_parts(
+                                x0_q8_k_ptr as *const crate::quants::BlockQ8_K,
+                                n_cols / 256,
+                            );
+                            let ys1 = std::slice::from_raw_parts(
+                                x1_q8_k_ptr as *const crate::quants::BlockQ8_K,
+                                n_cols / 256,
+                            );
+                            let ys2 = std::slice::from_raw_parts(
+                                x2_q8_k_ptr as *const crate::quants::BlockQ8_K,
+                                n_cols / 256,
+                            );
+                            for r in start_r..end_r {
+                                let r_bytes = std::slice::from_raw_parts(
+                                    (weight_ptr as *const u8).add(r * row_bytes),
+                                    row_bytes,
+                                );
+                                let (v0, v1) = crate::quants::vec_dot_q4_k_q8_k_2tokens_avx2(
+                                    r_bytes, ys0, ys1,
+                                );
+                                out0[r] = v0;
+                                out1[r] = v1;
+                                out2[r] = crate::quants::vec_dot_q4_k_q8_k_avx2(r_bytes, ys2);
+                            }
+                        } else {
+                            use candle_core::quantized::k_quants::{BlockQ4K, BlockQ8K, GgmlType};
+                            let ys0 = std::slice::from_raw_parts(
+                                x0_q8_k_ptr as *const BlockQ8K,
+                                n_cols / 256,
+                            );
+                            let ys1 = std::slice::from_raw_parts(
+                                x1_q8_k_ptr as *const BlockQ8K,
+                                n_cols / 256,
+                            );
+                            let ys2 = std::slice::from_raw_parts(
+                                x2_q8_k_ptr as *const BlockQ8K,
+                                n_cols / 256,
+                            );
+                            for r in start_r..end_r {
+                                let r_ptr = (weight_ptr as *const u8).add(r * row_bytes);
+                                let xs = std::slice::from_raw_parts(
+                                    r_ptr as *const BlockQ4K,
+                                    n_cols / 256,
+                                );
+                                out0[r] = BlockQ4K::vec_dot(n_cols, xs, ys0).unwrap_or(0.0);
+                                out1[r] = BlockQ4K::vec_dot(n_cols, xs, ys1).unwrap_or(0.0);
+                                out2[r] = BlockQ4K::vec_dot(n_cols, xs, ys2).unwrap_or(0.0);
+                            }
+                        }
+                    }
+                    #[cfg(has_zig_kernels)]
+                    13 if crate::zig_ffi::zig_simd_supported() => {
+                        let nb = n_cols / 256;
+                        let ys0 = x0_q8_k_ptr as *const crate::quants::BlockQ8_K;
+                        let ys1 = x1_q8_k_ptr as *const crate::quants::BlockQ8_K;
+                        let ys2 = x2_q8_k_ptr as *const crate::quants::BlockQ8_K;
                         for r in start_r..end_r {
                             let r_ptr = (weight_ptr as *const u8).add(r * row_bytes);
-                            let xs =
-                                std::slice::from_raw_parts(r_ptr as *const BlockQ4K, n_cols / 256);
-                            out0[r] = BlockQ4K::vec_dot(n_cols, xs, ys0).unwrap_or(0.0);
-                            out1[r] = BlockQ4K::vec_dot(n_cols, xs, ys1).unwrap_or(0.0);
-                            out2[r] = BlockQ4K::vec_dot(n_cols, xs, ys2).unwrap_or(0.0);
+                            let (mut v0, mut v1) = (0.0f32, 0.0f32);
+                            crate::zig_ffi::nio_zig_vec_dot_q5_k_q8_k_2tok(
+                                r_ptr, ys0, ys1, nb, &mut v0, &mut v1,
+                            );
+                            out0[r] = v0;
+                            out1[r] = v1;
+                            out2[r] = crate::zig_ffi::nio_zig_vec_dot_q5_k_q8_k(r_ptr, ys2, nb);
                         }
                     }
                     13 => {
@@ -2720,6 +2807,321 @@ impl GemvTask {
                     _ => panic!("unhandled generic linear 3tokens dtype {dtype}"),
                 }
             }
+            GemvTask::GenericLinearBatch {
+                out_ptrs_ptr,
+                weight_ptr,
+                x_f32_ptrs_ptr,
+                x_q8_k_ptrs_ptr,
+                x_q8_0_ptrs_ptr: _,
+                batch_len,
+                n_rows,
+                n_cols,
+                dtype,
+            } => {
+                let chunk = (n_rows + num_workers - 1) / num_workers;
+                let start_r = (worker_id * chunk).min(n_rows);
+                let end_r = ((worker_id + 1) * chunk).min(n_rows);
+                if start_r >= end_r || batch_len == 0 {
+                    return;
+                }
+                let (block_size, type_size) = match dtype {
+                    0 => (1, 4),
+                    2 => (32, 18),
+                    6 => (32, 22),
+                    8 => (32, 34),
+                    12 => (256, 144),
+                    13 => (256, 176),
+                    14 => (256, 210),
+                    20 => (32, 18),
+                    21 => (256, 110),
+                    22 => (256, 82),
+                    other => panic!("unsupported batch dtype {other}"),
+                };
+                let row_bytes = (n_cols / block_size) * type_size;
+                let out_ptrs = std::slice::from_raw_parts(out_ptrs_ptr as *const usize, batch_len);
+                let x_f32_ptrs =
+                    std::slice::from_raw_parts(x_f32_ptrs_ptr as *const usize, batch_len);
+                let x_q8_k_ptrs =
+                    std::slice::from_raw_parts(x_q8_k_ptrs_ptr as *const usize, batch_len);
+                let has_avx2 = is_x86_feature_detected!("avx2")
+                    && is_x86_feature_detected!("fma")
+                    && is_x86_feature_detected!("f16c");
+
+                match dtype {
+                    #[cfg(all(has_zig_kernels, not(target_arch = "x86_64")))]
+                    12 if crate::zig_ffi::zig_simd_supported() => {
+                        let nb = n_cols / 256;
+                        for r in start_r..end_r {
+                            let r_ptr = (weight_ptr as *const u8).add(r * row_bytes);
+                            let mut t = 0;
+                            while t + 3 < batch_len {
+                                let mut out4 = [0.0f32; 4];
+                                crate::zig_ffi::nio_zig_vec_dot_q4_k_q8_k_4tok(
+                                    r_ptr,
+                                    x_q8_k_ptrs[t] as *const crate::quants::BlockQ8_K,
+                                    x_q8_k_ptrs[t + 1] as *const crate::quants::BlockQ8_K,
+                                    x_q8_k_ptrs[t + 2] as *const crate::quants::BlockQ8_K,
+                                    x_q8_k_ptrs[t + 3] as *const crate::quants::BlockQ8_K,
+                                    nb,
+                                    out4.as_mut_ptr(),
+                                );
+                                *(out_ptrs[t] as *mut f32).add(r) = out4[0];
+                                *(out_ptrs[t + 1] as *mut f32).add(r) = out4[1];
+                                *(out_ptrs[t + 2] as *mut f32).add(r) = out4[2];
+                                *(out_ptrs[t + 3] as *mut f32).add(r) = out4[3];
+                                t += 4;
+                            }
+                            while t + 1 < batch_len {
+                                let (mut v0, mut v1) = (0.0f32, 0.0f32);
+                                crate::zig_ffi::nio_zig_vec_dot_q4_k_q8_k_2tok(
+                                    r_ptr,
+                                    x_q8_k_ptrs[t] as *const crate::quants::BlockQ8_K,
+                                    x_q8_k_ptrs[t + 1] as *const crate::quants::BlockQ8_K,
+                                    nb,
+                                    &mut v0,
+                                    &mut v1,
+                                );
+                                *(out_ptrs[t] as *mut f32).add(r) = v0;
+                                *(out_ptrs[t + 1] as *mut f32).add(r) = v1;
+                                t += 2;
+                            }
+                            if t < batch_len {
+                                *(out_ptrs[t] as *mut f32).add(r) =
+                                    crate::zig_ffi::nio_zig_vec_dot_q4_k_q8_k(
+                                        r_ptr,
+                                        x_q8_k_ptrs[t] as *const crate::quants::BlockQ8_K,
+                                        nb,
+                                    );
+                            }
+                        }
+                    }
+                    #[cfg(all(has_zig_kernels, not(target_arch = "x86_64")))]
+                    14 if crate::zig_ffi::zig_simd_supported() => {
+                        let nb = n_cols / 256;
+                        for r in start_r..end_r {
+                            let r_ptr = (weight_ptr as *const u8).add(r * row_bytes);
+                            let mut t = 0;
+                            while t + 3 < batch_len {
+                                let mut out4 = [0.0f32; 4];
+                                crate::zig_ffi::nio_zig_vec_dot_q6_k_q8_k_4tok(
+                                    r_ptr,
+                                    x_q8_k_ptrs[t] as *const crate::quants::BlockQ8_K,
+                                    x_q8_k_ptrs[t + 1] as *const crate::quants::BlockQ8_K,
+                                    x_q8_k_ptrs[t + 2] as *const crate::quants::BlockQ8_K,
+                                    x_q8_k_ptrs[t + 3] as *const crate::quants::BlockQ8_K,
+                                    nb,
+                                    out4.as_mut_ptr(),
+                                );
+                                *(out_ptrs[t] as *mut f32).add(r) = out4[0];
+                                *(out_ptrs[t + 1] as *mut f32).add(r) = out4[1];
+                                *(out_ptrs[t + 2] as *mut f32).add(r) = out4[2];
+                                *(out_ptrs[t + 3] as *mut f32).add(r) = out4[3];
+                                t += 4;
+                            }
+                            while t + 1 < batch_len {
+                                let (mut v0, mut v1) = (0.0f32, 0.0f32);
+                                crate::zig_ffi::nio_zig_vec_dot_q6_k_q8_k_2tok(
+                                    r_ptr,
+                                    x_q8_k_ptrs[t] as *const crate::quants::BlockQ8_K,
+                                    x_q8_k_ptrs[t + 1] as *const crate::quants::BlockQ8_K,
+                                    nb,
+                                    &mut v0,
+                                    &mut v1,
+                                );
+                                *(out_ptrs[t] as *mut f32).add(r) = v0;
+                                *(out_ptrs[t + 1] as *mut f32).add(r) = v1;
+                                t += 2;
+                            }
+                            if t < batch_len {
+                                *(out_ptrs[t] as *mut f32).add(r) =
+                                    crate::zig_ffi::nio_zig_vec_dot_q6_k_q8_k(
+                                        r_ptr,
+                                        x_q8_k_ptrs[t] as *const crate::quants::BlockQ8_K,
+                                        nb,
+                                    );
+                            }
+                        }
+                    }
+                    #[cfg(has_zig_kernels)]
+                    13 if crate::zig_ffi::zig_simd_supported() => {
+                        let nb = n_cols / 256;
+                        for r in start_r..end_r {
+                            let r_ptr = (weight_ptr as *const u8).add(r * row_bytes);
+                            let mut t = 0;
+                            while t + 1 < batch_len {
+                                let (mut v0, mut v1) = (0.0f32, 0.0f32);
+                                crate::zig_ffi::nio_zig_vec_dot_q5_k_q8_k_2tok(
+                                    r_ptr,
+                                    x_q8_k_ptrs[t] as *const crate::quants::BlockQ8_K,
+                                    x_q8_k_ptrs[t + 1] as *const crate::quants::BlockQ8_K,
+                                    nb,
+                                    &mut v0,
+                                    &mut v1,
+                                );
+                                *(out_ptrs[t] as *mut f32).add(r) = v0;
+                                *(out_ptrs[t + 1] as *mut f32).add(r) = v1;
+                                t += 2;
+                            }
+                            if t < batch_len {
+                                *(out_ptrs[t] as *mut f32).add(r) =
+                                    crate::zig_ffi::nio_zig_vec_dot_q5_k_q8_k(
+                                        r_ptr,
+                                        x_q8_k_ptrs[t] as *const crate::quants::BlockQ8_K,
+                                        nb,
+                                    );
+                            }
+                        }
+                    }
+                    12 if has_avx2 => {
+                        let nb = n_cols / 256;
+                        for r in start_r..end_r {
+                            let r_bytes = std::slice::from_raw_parts(
+                                (weight_ptr as *const u8).add(r * row_bytes),
+                                row_bytes,
+                            );
+                            let mut t = 0;
+                            while t + 1 < batch_len {
+                                let ys0 = std::slice::from_raw_parts(
+                                    x_q8_k_ptrs[t] as *const crate::quants::BlockQ8_K,
+                                    nb,
+                                );
+                                let ys1 = std::slice::from_raw_parts(
+                                    x_q8_k_ptrs[t + 1] as *const crate::quants::BlockQ8_K,
+                                    nb,
+                                );
+                                let (v0, v1) = crate::quants::vec_dot_q4_k_q8_k_2tokens_avx2(
+                                    r_bytes, ys0, ys1,
+                                );
+                                *(out_ptrs[t] as *mut f32).add(r) = v0;
+                                *(out_ptrs[t + 1] as *mut f32).add(r) = v1;
+                                t += 2;
+                            }
+                            if t < batch_len {
+                                let ys = std::slice::from_raw_parts(
+                                    x_q8_k_ptrs[t] as *const crate::quants::BlockQ8_K,
+                                    nb,
+                                );
+                                *(out_ptrs[t] as *mut f32).add(r) =
+                                    crate::quants::vec_dot_q4_k_q8_k_avx2(r_bytes, ys);
+                            }
+                        }
+                    }
+                    14 if has_avx2 => {
+                        let nb = n_cols / 256;
+                        for r in start_r..end_r {
+                            let r_bytes = std::slice::from_raw_parts(
+                                (weight_ptr as *const u8).add(r * row_bytes),
+                                row_bytes,
+                            );
+                            let mut t = 0;
+                            while t + 1 < batch_len {
+                                let ys0 = std::slice::from_raw_parts(
+                                    x_q8_k_ptrs[t] as *const crate::quants::BlockQ8_K,
+                                    nb,
+                                );
+                                let ys1 = std::slice::from_raw_parts(
+                                    x_q8_k_ptrs[t + 1] as *const crate::quants::BlockQ8_K,
+                                    nb,
+                                );
+                                let (v0, v1) = crate::quants::vec_dot_q6_k_q8_k_2tokens_avx2(
+                                    r_bytes, ys0, ys1,
+                                );
+                                *(out_ptrs[t] as *mut f32).add(r) = v0;
+                                *(out_ptrs[t + 1] as *mut f32).add(r) = v1;
+                                t += 2;
+                            }
+                            if t < batch_len {
+                                let ys = std::slice::from_raw_parts(
+                                    x_q8_k_ptrs[t] as *const crate::quants::BlockQ8_K,
+                                    nb,
+                                );
+                                *(out_ptrs[t] as *mut f32).add(r) =
+                                    crate::quants::vec_dot_q6_k_q8_k_avx2(r_bytes, ys);
+                            }
+                        }
+                    }
+                    12 => {
+                        use candle_core::quantized::k_quants::{BlockQ4K, BlockQ8K, GgmlType};
+                        let nb = n_cols / 256;
+                        for r in start_r..end_r {
+                            let xs = std::slice::from_raw_parts(
+                                (weight_ptr as *const u8).add(r * row_bytes) as *const BlockQ4K,
+                                nb,
+                            );
+                            for t in 0..batch_len {
+                                let ys =
+                                    std::slice::from_raw_parts(x_q8_k_ptrs[t] as *const BlockQ8K, nb);
+                                *(out_ptrs[t] as *mut f32).add(r) =
+                                    BlockQ4K::vec_dot(n_cols, xs, ys).unwrap_or(0.0);
+                            }
+                        }
+                    }
+                    13 => {
+                        use candle_core::quantized::k_quants::{BlockQ5K, BlockQ8K, GgmlType};
+                        let nb = n_cols / 256;
+                        for r in start_r..end_r {
+                            let xs = std::slice::from_raw_parts(
+                                (weight_ptr as *const u8).add(r * row_bytes) as *const BlockQ5K,
+                                nb,
+                            );
+                            for t in 0..batch_len {
+                                let ys =
+                                    std::slice::from_raw_parts(x_q8_k_ptrs[t] as *const BlockQ8K, nb);
+                                *(out_ptrs[t] as *mut f32).add(r) =
+                                    BlockQ5K::vec_dot(n_cols, xs, ys).unwrap_or(0.0);
+                            }
+                        }
+                    }
+                    14 => {
+                        use candle_core::quantized::k_quants::{BlockQ6K, BlockQ8K, GgmlType};
+                        let nb = n_cols / 256;
+                        for r in start_r..end_r {
+                            let xs = std::slice::from_raw_parts(
+                                (weight_ptr as *const u8).add(r * row_bytes) as *const BlockQ6K,
+                                nb,
+                            );
+                            for t in 0..batch_len {
+                                let ys =
+                                    std::slice::from_raw_parts(x_q8_k_ptrs[t] as *const BlockQ8K, nb);
+                                *(out_ptrs[t] as *mut f32).add(r) =
+                                    BlockQ6K::vec_dot(n_cols, xs, ys).unwrap_or(0.0);
+                            }
+                        }
+                    }
+                    0 | 2 | 6 | 8 | 20 | 21 | 22 => {
+                        let mut dequant_buf = vec![0.0f32; n_cols];
+                        for r in start_r..end_r {
+                            let row_slice = std::slice::from_raw_parts(
+                                (weight_ptr as *const u8).add(r * row_bytes),
+                                row_bytes,
+                            );
+                            match dtype {
+                                0 => {
+                                    let f32_slice = std::slice::from_raw_parts(
+                                        row_slice.as_ptr() as *const f32,
+                                        n_cols,
+                                    );
+                                    dequant_buf.copy_from_slice(f32_slice);
+                                }
+                                2 => quants::dequantize_row_q4_0(row_slice, &mut dequant_buf),
+                                6 => quants::dequantize_row_q5_0(row_slice, &mut dequant_buf),
+                                8 => quants::dequantize_row_q8_0(row_slice, &mut dequant_buf),
+                                20 => quants::dequantize_row_iq4_nl(row_slice, &mut dequant_buf),
+                                21 => quants::dequantize_row_iq3_s(row_slice, &mut dequant_buf),
+                                22 => quants::dequantize_row_iq2_s(row_slice, &mut dequant_buf),
+                                _ => unreachable!(),
+                            }
+                            for t in 0..batch_len {
+                                let xf =
+                                    std::slice::from_raw_parts(x_f32_ptrs[t] as *const f32, n_cols);
+                                *(out_ptrs[t] as *mut f32).add(r) =
+                                    quants::dot_f32(&dequant_buf, xf);
+                            }
+                        }
+                    }
+                    _ => panic!("unhandled generic linear batch dtype {dtype}"),
+                }
+            }
             GemvTask::VocabQ5K {
                 weight_ptr,
                 x_q8_k_ptr,
@@ -2859,6 +3261,7 @@ mod scalar;
 pub struct SpinThreadPool {
     shared: Arc<SharedState>,
     _threads: Vec<JoinHandle<()>>,
+    workers: usize,
 }
 
 impl SpinThreadPool {
@@ -2867,6 +3270,15 @@ impl SpinThreadPool {
     }
 
     pub fn new_single_threaded() -> Self {
+        let workers = std::env::var("NIOXS_THREADS")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .filter(|&n| n > 0)
+            .unwrap_or_else(|| {
+                std::thread::available_parallelism()
+                    .map(|n| n.get().min(8))
+                    .unwrap_or(4)
+            });
         let shared = Arc::new(SharedState {
             task: std::cell::UnsafeCell::new(None),
             generation: AtomicU32::new(0),
@@ -2879,19 +3291,13 @@ impl SpinThreadPool {
         Self {
             shared,
             _threads: Vec::new(),
+            workers,
         }
     }
 
     #[inline(always)]
     pub fn num_workers(&self) -> usize {
-        if let Ok(val) = std::env::var("NIOXS_THREADS") {
-            if let Ok(n) = val.parse::<usize>() {
-                return n.max(1);
-            }
-        }
-        std::thread::available_parallelism()
-            .map(|n| n.get().min(4))
-            .unwrap_or(4)
+        self.workers
     }
 
     #[inline(always)]

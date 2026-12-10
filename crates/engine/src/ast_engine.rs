@@ -1866,6 +1866,283 @@ impl LayerDesc {
         }
     }
 
+    pub fn forward_batch_tokens(
+        &self,
+        mmap: &[u8],
+        scratches: &mut [ScratchBuffers],
+        pool: &SpinThreadPool,
+        pos_start: usize,
+        cos_table: &[f32],
+        sin_table: &[f32],
+        half: usize,
+        neox: bool,
+        n_head: usize,
+        n_kv_head: usize,
+        head_dim: usize,
+        eps: f32,
+        kv_cache: &mut LayerKvCache,
+        lora: Option<&crate::lora::LayerLora>,
+    ) {
+        let batch_len = scratches.len();
+        if batch_len == 0 {
+            return;
+        }
+        let mut out_ptrs = [0usize; 16];
+        let mut x_f32_ptrs = [0usize; 16];
+        let mut x_q8_k_ptrs = [0usize; 16];
+        let mut x_q8_0_ptrs = [0usize; 16];
+
+        // 1. Attention Norms & input quantization
+        for s in scratches.iter_mut() {
+            rms_norm_slice(&s.x, &self.attn_norm_weight, eps, &mut s.x_norm);
+            if self.wq.dtype == 8 || self.wq.dtype == 20 || self.wq.dtype == 6 {
+                quants::quantize_row_q8_0(&s.x_norm, &mut s.x_q8_0);
+            }
+            if s.x_norm.len() % 256 == 0 {
+                quants::quantize_row_q8_k(&s.x_norm, &mut s.x_q8_k);
+            }
+        }
+
+        // 2. QKV Projections
+        for (i, s) in scratches.iter_mut().enumerate() {
+            x_f32_ptrs[i] = s.x_norm.as_ptr() as usize;
+            x_q8_k_ptrs[i] = s.x_q8_k.as_ptr() as usize;
+            x_q8_0_ptrs[i] = s.x_q8_0.as_ptr() as usize;
+            out_ptrs[i] = s.q.as_mut_ptr() as usize;
+        }
+        let wq_slice = &mmap[self.wq.offset..self.wq.offset + self.wq.byte_len];
+        pool.run_task(GemvTask::GenericLinearBatch {
+            out_ptrs_ptr: out_ptrs.as_ptr() as usize,
+            weight_ptr: wq_slice.as_ptr() as usize,
+            x_f32_ptrs_ptr: x_f32_ptrs.as_ptr() as usize,
+            x_q8_k_ptrs_ptr: x_q8_k_ptrs.as_ptr() as usize,
+            x_q8_0_ptrs_ptr: x_q8_0_ptrs.as_ptr() as usize,
+            batch_len,
+            n_rows: self.wq.n_rows,
+            n_cols: self.wq.n_cols,
+            dtype: self.wq.dtype,
+        });
+
+        for (i, s) in scratches.iter_mut().enumerate() {
+            out_ptrs[i] = s.k.as_mut_ptr() as usize;
+        }
+        let wk_slice = &mmap[self.wk.offset..self.wk.offset + self.wk.byte_len];
+        pool.run_task(GemvTask::GenericLinearBatch {
+            out_ptrs_ptr: out_ptrs.as_ptr() as usize,
+            weight_ptr: wk_slice.as_ptr() as usize,
+            x_f32_ptrs_ptr: x_f32_ptrs.as_ptr() as usize,
+            x_q8_k_ptrs_ptr: x_q8_k_ptrs.as_ptr() as usize,
+            x_q8_0_ptrs_ptr: x_q8_0_ptrs.as_ptr() as usize,
+            batch_len,
+            n_rows: self.wk.n_rows,
+            n_cols: self.wk.n_cols,
+            dtype: self.wk.dtype,
+        });
+
+        for (i, s) in scratches.iter_mut().enumerate() {
+            out_ptrs[i] = s.v.as_mut_ptr() as usize;
+        }
+        let wv_slice = &mmap[self.wv.offset..self.wv.offset + self.wv.byte_len];
+        pool.run_task(GemvTask::GenericLinearBatch {
+            out_ptrs_ptr: out_ptrs.as_ptr() as usize,
+            weight_ptr: wv_slice.as_ptr() as usize,
+            x_f32_ptrs_ptr: x_f32_ptrs.as_ptr() as usize,
+            x_q8_k_ptrs_ptr: x_q8_k_ptrs.as_ptr() as usize,
+            x_q8_0_ptrs_ptr: x_q8_0_ptrs.as_ptr() as usize,
+            batch_len,
+            n_rows: self.wv.n_rows,
+            n_cols: self.wv.n_cols,
+            dtype: self.wv.dtype,
+        });
+
+        // 3. LoRA, biases, QK-norm, RoPE, KV append & Attention
+        for (i, s) in scratches.iter_mut().enumerate() {
+            if let Some(l) = lora {
+                if let Some(ref l_q) = l.wq {
+                    l_q.apply(&s.x_norm, &mut s.q);
+                }
+                if let Some(ref l_k) = l.wk {
+                    l_k.apply(&s.x_norm, &mut s.k);
+                }
+                if let Some(ref l_v) = l.wv {
+                    l_v.apply(&s.x_norm, &mut s.v);
+                }
+            }
+            if !self.q_bias.is_empty() {
+                for (q_val, b) in s.q.iter_mut().zip(self.q_bias.iter()) {
+                    *q_val += b;
+                }
+            }
+            if !self.k_bias.is_empty() {
+                for (k_val, b) in s.k.iter_mut().zip(self.k_bias.iter()) {
+                    *k_val += b;
+                }
+            }
+            if !self.v_bias.is_empty() {
+                for (v_val, b) in s.v.iter_mut().zip(self.v_bias.iter()) {
+                    *v_val += b;
+                }
+            }
+            for (values, weight) in [
+                (&mut s.q, &self.q_norm_weight),
+                (&mut s.k, &self.k_norm_weight),
+            ] {
+                if !weight.is_empty() {
+                    for head in values.chunks_exact_mut(head_dim) {
+                        let scale = (head.iter().map(|x| x * x).sum::<f32>() / head_dim as f32
+                            + eps)
+                            .sqrt()
+                            .recip();
+                        for (x, w) in head.iter_mut().zip(weight.iter()) {
+                            *x *= scale * w;
+                        }
+                    }
+                }
+            }
+            let pos = pos_start + i;
+            let cos = &cos_table[pos * half..(pos + 1) * half];
+            let sin = &sin_table[pos * half..(pos + 1) * half];
+            apply_rope(&mut s.q, n_head, head_dim, cos, sin, neox);
+            apply_rope(&mut s.k, n_kv_head, head_dim, cos, sin, neox);
+
+            kv_cache.k.extend_from_slice(&s.k);
+            kv_cache.v.extend_from_slice(&s.v);
+            kv_cache.cur_len += 1;
+            pool.run_task(GemvTask::Attention {
+                q_ptr: s.q.as_ptr() as usize,
+                k_cache_ptr: kv_cache.k.as_ptr() as usize,
+                v_cache_ptr: kv_cache.v.as_ptr() as usize,
+                out_ptr: s.attn_out.as_mut_ptr() as usize,
+                seq_len: kv_cache.cur_len,
+                n_head,
+                n_kv_head,
+                head_dim,
+            });
+        }
+
+        // 4. Output Projection (wo)
+        for (i, s) in scratches.iter_mut().enumerate() {
+            if self.wo.dtype == 6 {
+                quants::quantize_row_q8_0(&s.attn_out, &mut s.attn_q8_0);
+            } else {
+                quants::quantize_row_q8_k(&s.attn_out, &mut s.attn_q8_k);
+            }
+            x_f32_ptrs[i] = s.attn_out.as_ptr() as usize;
+            x_q8_k_ptrs[i] = s.attn_q8_k.as_ptr() as usize;
+            x_q8_0_ptrs[i] = s.attn_q8_0.as_ptr() as usize;
+            out_ptrs[i] = s.wo_out.as_mut_ptr() as usize;
+        }
+        let wo_slice = &mmap[self.wo.offset..self.wo.offset + self.wo.byte_len];
+        pool.run_task(GemvTask::GenericLinearBatch {
+            out_ptrs_ptr: out_ptrs.as_ptr() as usize,
+            weight_ptr: wo_slice.as_ptr() as usize,
+            x_f32_ptrs_ptr: x_f32_ptrs.as_ptr() as usize,
+            x_q8_k_ptrs_ptr: x_q8_k_ptrs.as_ptr() as usize,
+            x_q8_0_ptrs_ptr: x_q8_0_ptrs.as_ptr() as usize,
+            batch_len,
+            n_rows: self.wo.n_rows,
+            n_cols: self.wo.n_cols,
+            dtype: self.wo.dtype,
+        });
+
+        for s in scratches.iter_mut() {
+            if let Some(l) = lora {
+                if let Some(ref l_o) = l.wo {
+                    l_o.apply(&s.attn_out, &mut s.wo_out);
+                }
+            }
+            for (x_val, wo_val) in s.x.iter_mut().zip(s.wo_out.iter()) {
+                *x_val += *wo_val;
+            }
+        }
+
+        // 5. FFN Norms & Gate/Up
+        for (i, s) in scratches.iter_mut().enumerate() {
+            rms_norm_slice(&s.x, &self.ffn_norm_weight, eps, &mut s.ffn_norm);
+            if matches!(self.w1.dtype, 12 | 13 | 14 | 18 | 21 | 22) {
+                quants::quantize_row_q8_k(&s.ffn_norm, &mut s.ffn_q8_k);
+            } else {
+                quants::quantize_row_q8_0(&s.ffn_norm, &mut s.ffn_q8_0);
+            }
+            x_f32_ptrs[i] = s.ffn_norm.as_ptr() as usize;
+            x_q8_k_ptrs[i] = s.ffn_q8_k.as_ptr() as usize;
+            x_q8_0_ptrs[i] = s.ffn_q8_0.as_ptr() as usize;
+            out_ptrs[i] = s.w1.as_mut_ptr() as usize;
+        }
+        let w1_slice = &mmap[self.w1.offset..self.w1.offset + self.w1.byte_len];
+        pool.run_task(GemvTask::GenericLinearBatch {
+            out_ptrs_ptr: out_ptrs.as_ptr() as usize,
+            weight_ptr: w1_slice.as_ptr() as usize,
+            x_f32_ptrs_ptr: x_f32_ptrs.as_ptr() as usize,
+            x_q8_k_ptrs_ptr: x_q8_k_ptrs.as_ptr() as usize,
+            x_q8_0_ptrs_ptr: x_q8_0_ptrs.as_ptr() as usize,
+            batch_len,
+            n_rows: self.w1.n_rows,
+            n_cols: self.w1.n_cols,
+            dtype: self.w1.dtype,
+        });
+
+        for (i, s) in scratches.iter_mut().enumerate() {
+            out_ptrs[i] = s.w3.as_mut_ptr() as usize;
+        }
+        let w3_slice = &mmap[self.w3.offset..self.w3.offset + self.w3.byte_len];
+        pool.run_task(GemvTask::GenericLinearBatch {
+            out_ptrs_ptr: out_ptrs.as_ptr() as usize,
+            weight_ptr: w3_slice.as_ptr() as usize,
+            x_f32_ptrs_ptr: x_f32_ptrs.as_ptr() as usize,
+            x_q8_k_ptrs_ptr: x_q8_k_ptrs.as_ptr() as usize,
+            x_q8_0_ptrs_ptr: x_q8_0_ptrs.as_ptr() as usize,
+            batch_len,
+            n_rows: self.w3.n_rows,
+            n_cols: self.w3.n_cols,
+            dtype: self.w3.dtype,
+        });
+
+        for (i, s) in scratches.iter_mut().enumerate() {
+            if let Some(l) = lora {
+                if let Some(ref l_1) = l.w1 {
+                    l_1.apply(&s.ffn_norm, &mut s.w1);
+                }
+                if let Some(ref l_3) = l.w3 {
+                    l_3.apply(&s.ffn_norm, &mut s.w3);
+                }
+            }
+            for j in 0..self.w1.n_rows {
+                s.inter[j] = quants::fast_silu(s.w1[j]) * s.w3[j];
+            }
+            quants::quantize_row_q8_k(&s.inter, &mut s.inter_q8_k);
+            x_f32_ptrs[i] = s.inter.as_ptr() as usize;
+            x_q8_k_ptrs[i] = s.inter_q8_k.as_ptr() as usize;
+            x_q8_0_ptrs[i] = 0;
+            out_ptrs[i] = s.mlp_out.as_mut_ptr() as usize;
+        }
+
+        // 6. Down Projection (w2) & Residual
+        let w2_slice = &mmap[self.w2.offset..self.w2.offset + self.w2.byte_len];
+        pool.run_task(GemvTask::GenericLinearBatch {
+            out_ptrs_ptr: out_ptrs.as_ptr() as usize,
+            weight_ptr: w2_slice.as_ptr() as usize,
+            x_f32_ptrs_ptr: x_f32_ptrs.as_ptr() as usize,
+            x_q8_k_ptrs_ptr: x_q8_k_ptrs.as_ptr() as usize,
+            x_q8_0_ptrs_ptr: x_q8_0_ptrs.as_ptr() as usize,
+            batch_len,
+            n_rows: self.w2.n_rows,
+            n_cols: self.w2.n_cols,
+            dtype: self.w2.dtype,
+        });
+
+        for s in scratches.iter_mut() {
+            if let Some(l) = lora {
+                if let Some(ref l_2) = l.w2 {
+                    l_2.apply(&s.inter, &mut s.mlp_out);
+                }
+            }
+            for (x_val, mlp_val) in s.x.iter_mut().zip(s.mlp_out.iter()) {
+                *x_val += *mlp_val;
+            }
+        }
+    }
+
     #[inline(always)]
     pub fn madvise_layer(&self, mmap: &[u8]) {
         let page_size = 4096;
@@ -2879,6 +3156,27 @@ impl AstMicroEngine {
 
         // 2. Pass all tokens through layers, layer-by-layer (layer-outer)
         let window = self.rolling_window.max(1);
+        let batch_cap = if trace.is_none() && n_tokens >= 4 {
+            n_tokens.min(16)
+        } else {
+            0
+        };
+        let mut batch_scratches: Vec<ScratchBuffers> = if batch_cap > 0 {
+            let l0 = &self.layers[0];
+            (0..batch_cap)
+                .map(|_| {
+                    ScratchBuffers::new(
+                        embd_len,
+                        l0.wq.n_rows,
+                        l0.wk.n_rows,
+                        l0.wv.n_rows,
+                        l0.w1.n_rows,
+                    )
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
 
         for layer_idx in 0..self.block_count {
             // Asynchronously prefetch next layer into page cache while CPU computes current layer
@@ -2893,7 +3191,38 @@ impl AstMicroEngine {
             let mut step = 0;
 
             while step < n_tokens {
-                if step + 3 <= n_tokens
+                if batch_cap > 0
+                    && step + 4 <= n_tokens
+                    && matches!(layer.w1.dtype, 2 | 6 | 8 | 12 | 13 | 14 | 20 | 21 | 22)
+                    && layer.wq.dtype != 18
+                    && layer.wo.dtype != 18
+                    && layer.w2.dtype != 18
+                {
+                    let chunk_len = (n_tokens - step).min(16);
+                    for i in 0..chunk_len {
+                        batch_scratches[i].x.copy_from_slice(&activations[step + i]);
+                    }
+                    layer.forward_batch_tokens(
+                        &self.mmap,
+                        &mut batch_scratches[..chunk_len],
+                        &self.pool,
+                        index_pos + step,
+                        &self.cos_table,
+                        &self.sin_table,
+                        half,
+                        self.rope_neox,
+                        self.head_count,
+                        self.head_count_kv,
+                        self.head_dim,
+                        self.rms_norm_eps as f32,
+                        &mut self.kv_caches[layer_idx],
+                        lora,
+                    );
+                    for i in 0..chunk_len {
+                        activations[step + i].copy_from_slice(&batch_scratches[i].x);
+                    }
+                    step += chunk_len;
+                } else if step + 3 <= n_tokens
                     && matches!(layer.w1.dtype, 2 | 6 | 8 | 12 | 13 | 14 | 18 | 20 | 21 | 22)
                 {
                     let pos0 = index_pos + step;

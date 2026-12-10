@@ -689,11 +689,39 @@ pub fn default_manifest() -> Vec<ModelArtifactEntry> {
         orca_xs_entry("orca-xs-math-logic", "Orca XS math-logic (135M)", "orca-xs-math-logic-135m-q4_k_m.gguf", "e3eebb341f979b5e435824f5349bcd0ef4fda1527a0a4c553d534d7974646954", 105_454_016),
         orca_xs_entry("orca-xs-docs-summary", "Orca XS docs-summary (135M)", "orca-xs-docs-summary-135m-q4_k_m.gguf", "c27a460bce0a4576babe522bd25fb26329e93975e9fafb9f262ad3b47780d4e5", 105_454_016),
         orca_xs_entry("orca-xs-coding-expertise", "Orca XS coding-expertise (135M)", "orca-xs-coding-expertise-135m-q4_k_m.gguf", "2956b9a8483c25ee7c3144963ea7324a62291db7e6611bd71f0777a6b13dc1bf", 105_454_016),
+        rhino_entry("rhino-lead-0.6b", "Rhino Lead Flash (0.6B)", "rhino-lead-0.6b-q4_k_m.gguf", "Qwen/Qwen3-0.6B (28L, Q4_K_M)", "6bf01ab7fc27d61d8e05e08f1c5c2f78bb73fedf1cea5589f7f3898908ff8582", 396_704_608),
         rhino_17b_entry("rhino-lead-1.7b", "Rhino Lead (1.7B)", "rhino-lead-1.7b-q4_k_m.gguf", "1d7348ed8e1e6365b90d8cba58790082d478dee72c420928bbe1301f934a90fe"),
         rhino_17b_entry("rhino-think-1.7b", "Rhino Think (1.7B)", "rhino-think-1.7b-q4_k_m.gguf", "bdebd7d99813a2ee54afef48584092e53d793590c2c0db45362e2201b746915e"),
         rhino_17b_entry("rhino-code-1.7b", "Rhino Code (1.7B)", "rhino-code-1.7b-q4_k_m.gguf", "fa6e909bbbbbe6743bb81c77a9d3b6c27e400ee2b503abdf48baefa044be2997"),
         rhino_17b_entry("rhino-sec-pro-1.7b", "Rhino Sec Pro (1.7B Uncensored)", "rhino-sec-pro-1.7b-q4_k_m.gguf", "0a8bcfe362ea01cde0f258562afd935a939b7339a0de0d39d052f3f31bf932fb"),
     ]
+}
+
+fn rhino_entry(
+    model_id: &str,
+    brand_name: &str,
+    filename: &str,
+    base_model: &str,
+    sha256: &str,
+    size_bytes: u64,
+) -> ModelArtifactEntry {
+    ModelArtifactEntry {
+        model_id: model_id.into(),
+        brand_name: brand_name.into(),
+        base_model: base_model.into(),
+        filename: filename.into(),
+        download_url: format!(
+            "https://huggingface.co/monynith/nio-xs-models/resolve/main/{filename}"
+        ),
+        sha256: sha256.into(),
+        size_bytes,
+        tokenizer: Some(ModelTokenizerArtifact {
+            filename: "rhino-tokenizer.json".into(),
+            download_url: "https://huggingface.co/monynith/nio-xs-models/resolve/main/rhino-tokenizer.json".into(),
+            sha256: "9417dfa2470f086897a0fa5acf4c11e1b05646717bdd7f9d4dc119332c65d421".into(),
+            size_bytes: 11_422_919,
+        }),
+    }
 }
 
 fn rhino_17b_entry(
@@ -702,23 +730,14 @@ fn rhino_17b_entry(
     filename: &str,
     sha256: &str,
 ) -> ModelArtifactEntry {
-    ModelArtifactEntry {
-        model_id: model_id.into(),
-        brand_name: brand_name.into(),
-        base_model: "Qwen/Qwen3-1.7B (28L, Q4_K_M)".into(),
-        filename: filename.into(),
-        download_url: format!(
-            "https://huggingface.co/monynith/nio-xs-models/resolve/main/{filename}"
-        ),
-        sha256: sha256.into(),
-        size_bytes: 1_107_408_736,
-        tokenizer: Some(ModelTokenizerArtifact {
-            filename: "rhino-tokenizer.json".into(),
-            download_url: "https://huggingface.co/monynith/nio-xs-models/resolve/main/rhino-tokenizer.json".into(),
-            sha256: "9417dfa2470f086897a0fa5acf4c11e1b05646717bdd7f9d4dc119332c65d421".into(),
-            size_bytes: 11_422_919,
-        }),
-    }
+    rhino_entry(
+        model_id,
+        brand_name,
+        filename,
+        "Qwen/Qwen3-1.7B (28L, Q4_K_M)",
+        sha256,
+        1_107_408_736,
+    )
 }
 
 fn orca_xs_v092_entry(
@@ -1597,7 +1616,7 @@ mod tests {
             ),
         ];
         let manifest = default_manifest();
-        assert_eq!(manifest.len(), expected.len() + 93);
+        assert_eq!(manifest.len(), expected.len() + 98);
         for (id, sha256, size_bytes, url) in expected {
             let entry =
                 get_manifest_entry(id).unwrap_or_else(|| panic!("missing manifest entry for {id}"));
@@ -1670,7 +1689,7 @@ mod tests {
     #[test]
     fn test_manifest_contains_all_models() {
         let manifest = default_manifest();
-        assert_eq!(manifest.len(), 102);
+        assert_eq!(manifest.len(), 107);
         for id in [
             MODEL_VIPER,
             MODEL_BELUGA,

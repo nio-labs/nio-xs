@@ -76,7 +76,56 @@ pub fn save_prefix_cache(path: &Path, tokens: &[u32], engine: &AstMicroEngine) -
     }
 
     writer.flush()?;
+    if let Some(dir) = path.parent() {
+        enforce_cache_budget(dir, path);
+    }
     Ok(())
+}
+
+/// Evict oldest `prefix_*.bin` cache files when total cache size exceeds budget
+/// (`NIOXS_CACHE_MAX_MB`, default 512 MiB). Never deletes `keep_path`.
+fn enforce_cache_budget(dir: &Path, keep_path: &Path) {
+    let max_bytes: u64 = std::env::var("NIOXS_CACHE_MAX_MB")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(512)
+        .saturating_mul(1024 * 1024);
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut files: Vec<(PathBuf, u64, std::time::SystemTime)> = Vec::new();
+    let mut total: u64 = 0;
+    for entry in entries.flatten() {
+        let p = entry.path();
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        if !name_str.starts_with("prefix_") || !name_str.ends_with(".bin") {
+            continue;
+        }
+        if let Ok(meta) = entry.metadata() {
+            if meta.is_file() {
+                let len = meta.len();
+                let mtime = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
+                total = total.saturating_add(len);
+                files.push((p, len, mtime));
+            }
+        }
+    }
+    if total <= max_bytes {
+        return;
+    }
+    files.sort_by_key(|(_, _, mtime)| *mtime);
+    for (p, len, _) in files {
+        if total <= max_bytes {
+            break;
+        }
+        if p == keep_path {
+            continue;
+        }
+        if fs::remove_file(&p).is_ok() {
+            total = total.saturating_sub(len);
+        }
+    }
 }
 
 pub fn try_load_prefix_cache(

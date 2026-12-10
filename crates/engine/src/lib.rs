@@ -17,6 +17,7 @@ pub mod prefix_cache;
 pub mod quants;
 pub mod runner_installer;
 mod speculation;
+pub mod zig_ffi;
 pub use ast_engine::{AstMicroEngine, memory_mb};
 pub use hardware::{ActiveDevice, DevicePreference};
 pub use lora::{
@@ -612,7 +613,13 @@ fn is_stop_tag_to_strip(suffix: &str) -> bool {
 }
 
 const STOP_PHRASES: &[&str] = &[
-    "<|",
+    "<|im_end|>",
+    "<|im_start|>",
+    "<|endoftext|>",
+    "<|end|>",
+    "<|user|>",
+    "<|system|>",
+    "<|assistant|>",
     "You are Skate",
     "You are a helpful AI assistant",
     "\nuser\n",
@@ -732,6 +739,43 @@ fn push_safe_chunk(
     phrase_buffer.push(chunk, tx)
 }
 
+fn load_cached_tokenizer(path: &std::path::Path) -> Result<Tokenizer> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    use std::time::UNIX_EPOCH;
+
+    static CACHE: OnceLock<Mutex<HashMap<(PathBuf, u64, u64), Tokenizer>>> = OnceLock::new();
+    let meta = std::fs::metadata(path)
+        .map_err(|e| anyhow!("Failed reading tokenizer metadata {:?}: {e}", path))?;
+    let len = meta.len();
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0);
+    let key = (path.to_path_buf(), len, mtime);
+
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = cache.lock() {
+        if let Some(tok) = guard.get(&key) {
+            return Ok(tok.clone());
+        }
+    }
+
+    let mut tokenizer =
+        Tokenizer::from_file(path).map_err(|e| anyhow!("Failed loading tokenizer: {e}"))?;
+    tokenizer.with_padding(None);
+
+    if let Ok(mut guard) = cache.lock() {
+        if guard.len() >= 16 {
+            guard.clear();
+        }
+        guard.insert(key, tokenizer.clone());
+    }
+    Ok(tokenizer)
+}
+
 pub struct ModelBundle {
     pub engine: AstMicroEngine,
     pub tokenizer: Tokenizer,
@@ -770,9 +814,50 @@ fn read_runner_gguf_metadata(model_path: &std::path::Path) -> Result<(usize, usi
     Ok((context_length, block_count))
 }
 
+struct LoadingStatus {
+    name: String,
+    started: std::time::Instant,
+    enabled: bool,
+}
+
+impl LoadingStatus {
+    fn start(model_path: &std::path::Path) -> Self {
+        use std::io::{IsTerminal, Write};
+        let enabled = std::env::var_os("NIOXS_QUIET").is_none()
+            && (std::io::stderr().is_terminal()
+                || std::env::var_os("NIOXS_LOADING_STATUS").is_some());
+        let name = model_path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("model")
+            .to_string();
+        if enabled {
+            eprint!("\r\x1b[2K\x1b[2mLoading {name}...\x1b[0m");
+            let _ = std::io::stderr().flush();
+        }
+        Self {
+            name,
+            started: std::time::Instant::now(),
+            enabled,
+        }
+    }
+
+    fn finish(&mut self) {
+        if self.enabled {
+            self.enabled = false;
+            eprintln!(
+                "\r\x1b[2K\x1b[2mLoaded {} ({:.2}s)\x1b[0m",
+                self.name,
+                self.started.elapsed().as_secs_f64()
+            );
+        }
+    }
+}
+
 fn stream_runner_stdout(
     mut stdout: std::process::ChildStdout,
     tx: &tokio::sync::mpsc::Sender<String>,
+    mut status: Option<&mut LoadingStatus>,
 ) {
     use std::io::Read;
     const STOP_PREFIXES: &[&str] = &["[ Prompt:", "Exiting...", ">", "<audit>"];
@@ -810,6 +895,9 @@ fn stream_runner_stdout(
                         || trimmed.contains("(truncated)")
                     {
                         started = true;
+                        if let Some(st) = status.as_deref_mut() {
+                            st.finish();
+                        }
                     }
                     line_buf.clear();
                 } else {
@@ -1437,15 +1525,22 @@ impl AstEngine {
             ActiveDevice::Cpu
         };
 
+        let mut load_status = LoadingStatus::start(&model_path);
+
         let bundle = tokio::task::spawn_blocking(move || -> Result<ModelBundle> {
             let device = Device::Cpu;
-            let mut tokenizer = Tokenizer::from_file(&tokenizer_path)
-                .map_err(|e| anyhow!("Failed loading tokenizer: {e}"))?;
-            tokenizer.with_padding(None);
-
-            let mut engine = AstMicroEngine::new(&model_path).map_err(|e| {
-                anyhow!("Failed loading AST-Micro engine for {:?}: {e}", model_path)
-            })?;
+            let (tok_res, engine_res) = std::thread::scope(|s| {
+                let tok_handle = s.spawn(|| load_cached_tokenizer(&tokenizer_path));
+                let eng_res = AstMicroEngine::new(&model_path).map_err(|e| {
+                    anyhow!("Failed loading AST-Micro engine for {:?}: {e}", model_path)
+                });
+                let tok_res = tok_handle
+                    .join()
+                    .unwrap_or_else(|_| Err(anyhow!("Tokenizer loader thread panicked")));
+                (tok_res, eng_res)
+            });
+            let tokenizer = tok_res?;
+            let mut engine = engine_res?;
             engine
                 .validate_tokenizer(&tokenizer)
                 .map_err(|e| anyhow!("Tokenizer does not match model: {e}"))?;
@@ -1550,6 +1645,8 @@ impl AstEngine {
         })
         .await
         .map_err(|e| anyhow!("Task spawn join error: {e}"))??;
+
+        load_status.finish();
 
         *guard = Some(bundle);
         Ok(())
@@ -1831,14 +1928,24 @@ impl AstEngine {
                     tokio::task::spawn_blocking(move || -> Result<_> {
                         let (context_limit, total_layers) =
                             read_runner_gguf_metadata(&model_path)?;
-                        let mut tokenizer = Tokenizer::from_file(&tokenizer_path)
-                            .map_err(|e| anyhow!("Failed loading tokenizer: {e}"))?;
-                        tokenizer.with_padding(None);
-                        let tokens = tokenizer
-                            .encode(prompt_clone.as_str(), false)
-                            .map_err(|e| anyhow!("Tokenizer error: {e}"))?
-                            .get_ids()
-                            .to_vec();
+                        let tokens = if !prompt_clone.is_empty()
+                            && prompt_clone
+                                .len()
+                                .saturating_add(max_tokens)
+                                .saturating_add(64)
+                                <= context_limit
+                        {
+                            // UTF-8 byte length is a strict upper bound on BPE token count,
+                            // avoiding an 11 MB JSON parse when delegating to the external runner.
+                            vec![0u32; prompt_clone.len()]
+                        } else {
+                            let tokenizer = load_cached_tokenizer(&tokenizer_path)?;
+                            tokenizer
+                                .encode(prompt_clone.as_str(), false)
+                                .map_err(|e| anyhow!("Tokenizer error: {e}"))?
+                                .get_ids()
+                                .to_vec()
+                        };
                         Ok((tokens, context_limit, total_layers, None, None))
                     })
                     .await??
@@ -1871,17 +1978,21 @@ impl AstEngine {
             let wants_runner = true;
             if wants_runner {
                 let model_path = self.model_path.clone();
-                // Scope dynamic context sizing to rhino-lead so other models keep full context_limit.
-                let needed_ctx = if model_path.to_string_lossy().contains("rhino-lead") {
-                    prompt_tokens
-                        .len()
-                        .saturating_add(max_tokens)
-                        .saturating_add(64)
-                        .next_power_of_two()
-                        .clamp(512, context_limit)
+                // Dynamically size context for single-turn runner calls so models with large
+                // GGUF context_length (e.g. 32K–40K) don't allocate multi-GB KV caches on short prompts.
+                let min_ctx = if model_path.to_string_lossy().contains("-lead")
+                    || model_path.to_string_lossy().contains("-scout")
+                {
+                    512
                 } else {
-                    context_limit
+                    2048
                 };
+                let needed_ctx = prompt_tokens
+                    .len()
+                    .saturating_add(max_tokens)
+                    .saturating_add(256)
+                    .next_power_of_two()
+                    .clamp(min_ctx, context_limit);
                 let context_size = needed_ctx.to_string();
                 let gpu_layers = if active_dev.is_gpu() {
                     active_dev.recommended_gpu_layers(total_layers)
@@ -1991,17 +2102,20 @@ impl AstEngine {
                     cmd.stdout(std::process::Stdio::piped());
                     cmd.stderr(stderr_cfg);
 
+                    let mut load_status = LoadingStatus::start(&model_path);
                     match cmd.spawn() {
                         Ok(mut child) => {
                             if let Some(stdout) = child.stdout.take() {
-                                stream_runner_stdout(stdout, &tx);
+                                stream_runner_stdout(stdout, &tx, Some(&mut load_status));
                             }
+                            load_status.finish();
                             if tx.is_closed() {
                                 let _ = child.kill();
                             }
                             let _ = child.wait();
                         }
                         Err(e) => {
+                            load_status.finish();
                             if std::env::var_os("NIOXS_DEBUG").is_some() {
                                 eprintln!("[nioxs-engine] failed to spawn runner: {e}");
                             }
@@ -2101,6 +2215,13 @@ impl AstEngine {
         } else {
             "other"
         };
+        let model_tag = self
+            .model_path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(stats_model)
+            .to_string();
         tokio::task::spawn_blocking(move || {
             let mut guard = bundle_arc.blocking_lock();
             if tx.is_closed() {
@@ -2138,28 +2259,9 @@ impl AstEngine {
             let prefill_started = std::time::Instant::now();
             let disable_prefix_cache = std::env::var_os("NIOXS_DISABLE_PREFIX_CACHE").is_some();
 
-            // Try loading persisted prefix cache from disk if memory cache is empty
-            let prefix_key = if let Some(head_id) = bundle.engine.active_lora_id() {
-                format!("{stats_model}_{head_id}")
-            } else {
-                stats_model.to_string()
-            };
-            let cache_path =
-                prefix_cache::resolve_cache_dir().join(format!("prefix_{prefix_key}.bin"));
-            if !disable_prefix_cache && bundle.cached_prefix.is_empty() {
-                if let Ok(Some(cached)) = prefix_cache::try_load_prefix_cache(
-                    &cache_path,
-                    &prompt_tokens,
-                    &mut bundle.engine,
-                ) {
-                    bundle.cached_prefix = cached;
-                }
-            }
-
-            // Identify invariant system prompt prefix if available for auto-caching
-            let sys_prefix_tokens: Option<Vec<u32>> = if !disable_prefix_cache
-                && bundle.cached_prefix.is_empty()
-            {
+            // Extract invariant system prompt prefix first so each model + system prompt
+            // gets its own content-addressed disk cache instead of colliding on `prefix_other.bin`.
+            let sys_text: Option<String> = if !disable_prefix_cache {
                 let extracted = if let Some(idx) = prompt.find("<|im_end|>\n<|im_start|>user\n") {
                     Some(&prompt[..idx + "<|im_end|>\n<|im_start|>user\n".len()])
                 } else if let Some(idx) = prompt.find("<|end|>\n<|user|>\n") {
@@ -2167,7 +2269,7 @@ impl AstEngine {
                 } else {
                     None
                 };
-                let sys_text = extracted
+                extracted
                     .map(|s| s.to_string())
                     .or_else(|| match stats_model {
                         "hydra" => Some(format!(
@@ -2192,7 +2294,39 @@ impl AstEngine {
                         )),
                         "blue" => Some(format!("<|system|>\n{}<|end|>\n<|user|>\n", blue_system())),
                         _ => None,
-                    });
+                    })
+            } else {
+                None
+            };
+
+            let sys_hash = sys_text.as_deref().map_or(0u64, |t| {
+                let mut h: u64 = 0xcbf29ce484222325;
+                for &b in t.as_bytes() {
+                    h ^= b as u64;
+                    h = h.wrapping_mul(0x100000001b3);
+                }
+                h
+            });
+            let prefix_key = if let Some(head_id) = bundle.engine.active_lora_id() {
+                format!("{model_tag}_{head_id}_{sys_hash:016x}")
+            } else {
+                format!("{model_tag}_{sys_hash:016x}")
+            };
+            let cache_path =
+                prefix_cache::resolve_cache_dir().join(format!("prefix_{prefix_key}.bin"));
+            if !disable_prefix_cache && bundle.cached_prefix.is_empty() {
+                if let Ok(Some(cached)) = prefix_cache::try_load_prefix_cache(
+                    &cache_path,
+                    &prompt_tokens,
+                    &mut bundle.engine,
+                ) {
+                    bundle.cached_prefix = cached;
+                }
+            }
+
+            let sys_prefix_tokens: Option<Vec<u32>> = if !disable_prefix_cache
+                && bundle.cached_prefix.is_empty()
+            {
                 sys_text.and_then(|text| {
                     bundle
                         .tokenizer

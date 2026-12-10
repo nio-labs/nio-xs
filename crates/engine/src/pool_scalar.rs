@@ -752,6 +752,35 @@ impl GemvTask {
                 slice::from_raw_parts_mut(top_tok_ptr as *mut u32, workers)[id] = best_t;
                 slice::from_raw_parts_mut(top_score_ptr as *mut f32, workers)[id] = best_s;
             }
+            GemvTask::GenericLinearBatch {
+                out_ptrs_ptr,
+                weight_ptr,
+                x_f32_ptrs_ptr,
+                x_q8_k_ptrs_ptr,
+                x_q8_0_ptrs_ptr,
+                batch_len,
+                n_rows,
+                n_cols,
+                dtype,
+            } => {
+                let out_ptrs = slice::from_raw_parts(out_ptrs_ptr as *const usize, batch_len);
+                let x_f32_ptrs = slice::from_raw_parts(x_f32_ptrs_ptr as *const usize, batch_len);
+                let x_q8_k_ptrs = slice::from_raw_parts(x_q8_k_ptrs_ptr as *const usize, batch_len);
+                let x_q8_0_ptrs = slice::from_raw_parts(x_q8_0_ptrs_ptr as *const usize, batch_len);
+                for t in 0..batch_len {
+                    GemvTask::GenericLinear {
+                        out_ptr: out_ptrs[t],
+                        weight_ptr,
+                        x_f32_ptr: x_f32_ptrs[t],
+                        x_q8_k_ptr: x_q8_k_ptrs[t],
+                        x_q8_0_ptr: x_q8_0_ptrs[t],
+                        n_rows,
+                        n_cols,
+                        dtype,
+                    }
+                    .execute_scalar(id, workers);
+                }
+            }
         }
     }
 }

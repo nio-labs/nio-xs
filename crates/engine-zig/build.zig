@@ -19,8 +19,13 @@ pub fn build(b: *std.Build) void {
         .root_source_file = b.path("src/c_api.zig"),
         .target = target,
         .optimize = optimize,
+        .pic = true,
     });
     b.installArtifact(lib);
+
+    const lib_install = b.addInstallArtifact(lib, .{});
+    const lib_step = b.step("lib", "Build only the libnioxs_core.a static library");
+    lib_step.dependOn(&lib_install.step);
 
     // Run step
     const run_cmd = b.addRunArtifact(exe_core);
