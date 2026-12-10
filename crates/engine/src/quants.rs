@@ -2106,6 +2106,99 @@ pub unsafe fn vec_dot_q4_k_q8_k_avx2(weight_bytes: &[u8], x_blocks: &[BlockQ8_K]
 
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2,fma,f16c")]
+pub unsafe fn vec_dot_q4_k_q8_k_2rows_avx2(
+    row0: &[u8],
+    row1: &[u8],
+    x_blocks: &[BlockQ8_K],
+) -> (f32, f32) {
+    use core::arch::x86_64::*;
+    let nb = x_blocks.len();
+    debug_assert_eq!(row0.len(), nb * 144);
+    debug_assert_eq!(row1.len(), nb * 144);
+
+    let m4 = _mm256_set1_epi8(0x0F);
+    let ones16 = _mm256_set1_epi16(1);
+    let mut sumf0 = 0.0f32;
+    let mut sumf1 = 0.0f32;
+
+    for i in 0..nb {
+        let b0 = row0.as_ptr().add(i * 144);
+        let b1 = row1.as_ptr().add(i * 144);
+        let d0 = f16_to_f32_hw((b0 as *const u16).read_unaligned());
+        let dmin0 = f16_to_f32_hw((b0.add(2) as *const u16).read_unaligned());
+        let scales0 = *(b0.add(4) as *const [u8; 12]);
+        let d1 = f16_to_f32_hw((b1 as *const u16).read_unaligned());
+        let dmin1 = f16_to_f32_hw((b1.add(2) as *const u16).read_unaligned());
+        let scales1 = *(b1.add(4) as *const [u8; 12]);
+
+        let y = &x_blocks[i];
+        let d8 = y.d;
+        let q8_ptr = y.qs.as_ptr();
+
+        let mut sum_pos0 = _mm256_setzero_si256();
+        let mut sum_pos1 = _mm256_setzero_si256();
+        let mut sum_mins0 = 0i32;
+        let mut sum_mins1 = 0i32;
+
+        for j in 0..4 {
+            let is0 = j * 2;
+            let is1 = j * 2 + 1;
+            let bs0 = y.bsums[is0 * 2] as i32 + y.bsums[is0 * 2 + 1] as i32;
+            let bs1 = y.bsums[is1 * 2] as i32 + y.bsums[is1 * 2 + 1] as i32;
+
+            let (sc00, m00) = get_scale_min_k4(is0, &scales0);
+            let (sc01, m01) = get_scale_min_k4(is1, &scales0);
+            let (sc10, m10) = get_scale_min_k4(is0, &scales1);
+            let (sc11, m11) = get_scale_min_k4(is1, &scales1);
+
+            sum_mins0 += m00 * bs0 + m01 * bs1;
+            sum_mins1 += m10 * bs0 + m11 * bs1;
+
+            let q8_lo = _mm256_loadu_si256(q8_ptr.add(j * 64) as *const __m256i);
+            let q8_hi = _mm256_loadu_si256(q8_ptr.add(j * 64 + 32) as *const __m256i);
+
+            let qb0 = _mm256_loadu_si256(b0.add(16 + j * 32) as *const __m256i);
+            let p0_lo = _mm256_madd_epi16(_mm256_maddubs_epi16(_mm256_and_si256(qb0, m4), q8_lo), ones16);
+            let p0_hi = _mm256_madd_epi16(
+                _mm256_maddubs_epi16(_mm256_and_si256(_mm256_srli_epi16(qb0, 4), m4), q8_hi),
+                ones16,
+            );
+            sum_pos0 = _mm256_add_epi32(sum_pos0, _mm256_mullo_epi32(p0_lo, _mm256_set1_epi32(sc00)));
+            sum_pos0 = _mm256_add_epi32(sum_pos0, _mm256_mullo_epi32(p0_hi, _mm256_set1_epi32(sc01)));
+
+            let qb1 = _mm256_loadu_si256(b1.add(16 + j * 32) as *const __m256i);
+            let p1_lo = _mm256_madd_epi16(_mm256_maddubs_epi16(_mm256_and_si256(qb1, m4), q8_lo), ones16);
+            let p1_hi = _mm256_madd_epi16(
+                _mm256_maddubs_epi16(_mm256_and_si256(_mm256_srli_epi16(qb1, 4), m4), q8_hi),
+                ones16,
+            );
+            sum_pos1 = _mm256_add_epi32(sum_pos1, _mm256_mullo_epi32(p1_lo, _mm256_set1_epi32(sc10)));
+            sum_pos1 = _mm256_add_epi32(sum_pos1, _mm256_mullo_epi32(p1_hi, _mm256_set1_epi32(sc11)));
+        }
+
+        let s0 = _mm_add_epi32(
+            _mm256_castsi256_si128(sum_pos0),
+            _mm256_extracti128_si256(sum_pos0, 1),
+        );
+        let s0 = _mm_add_epi32(s0, _mm_srli_si128(s0, 8));
+        let pos0 = _mm_cvtsi128_si32(_mm_add_epi32(s0, _mm_srli_si128(s0, 4)));
+
+        let s1 = _mm_add_epi32(
+            _mm256_castsi256_si128(sum_pos1),
+            _mm256_extracti128_si256(sum_pos1, 1),
+        );
+        let s1 = _mm_add_epi32(s1, _mm_srli_si128(s1, 8));
+        let pos1 = _mm_cvtsi128_si32(_mm_add_epi32(s1, _mm_srli_si128(s1, 4)));
+
+        sumf0 += d0 * d8 * (pos0 as f32) - dmin0 * d8 * (sum_mins0 as f32);
+        sumf1 += d1 * d8 * (pos1 as f32) - dmin1 * d8 * (sum_mins1 as f32);
+    }
+
+    (sumf0, sumf1)
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,fma,f16c")]
 pub unsafe fn vec_dot_q4_k_q8_k_2tokens_avx2(
     weight_bytes: &[u8],
     x0_blocks: &[BlockQ8_K],
@@ -2264,6 +2357,94 @@ pub unsafe fn vec_dot_q6_k_q8_k_avx2(weight_bytes: &[u8], x_blocks: &[BlockQ8_K]
     }
 
     sumf
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,fma,f16c")]
+pub unsafe fn vec_dot_q6_k_q8_k_2rows_avx2(
+    row0: &[u8],
+    row1: &[u8],
+    x_blocks: &[BlockQ8_K],
+) -> (f32, f32) {
+    use core::arch::x86_64::*;
+    let nb = x_blocks.len();
+    debug_assert_eq!(row0.len(), nb * 210);
+    debug_assert_eq!(row1.len(), nb * 210);
+
+    let m4 = _mm256_set1_epi8(0x0F);
+    let m2 = _mm256_set1_epi8(0x30);
+    let mut sumf0 = 0.0f32;
+    let mut sumf1 = 0.0f32;
+
+    for i in 0..nb {
+        let b0 = row0.as_ptr().add(i * 210);
+        let b1 = row1.as_ptr().add(i * 210);
+        let d0 = f16_to_f32_hw((b0.add(208) as *const u16).read_unaligned());
+        let d1 = f16_to_f32_hw((b1.add(208) as *const u16).read_unaligned());
+
+        let y = &x_blocks[i];
+        let mut sum_pos0 = _mm256_setzero_si256();
+        let mut sum_pos1 = _mm256_setzero_si256();
+        let mut sum_sub0 = 0i32;
+        let mut sum_sub1 = 0i32;
+
+        for h in 0..2 {
+            let q8_h = y.qs.as_ptr().add(h * 128);
+            let bs_h = &y.bsums[h * 8..h * 8 + 8];
+
+            let ql0_0 = _mm256_loadu_si256(b0.add(h * 64) as *const __m256i);
+            let ql0_1 = _mm256_loadu_si256(b0.add(h * 64 + 32) as *const __m256i);
+            let qh0 = _mm256_loadu_si256(b0.add(128 + h * 32) as *const __m256i);
+            let sc0_h = b0.add(192 + h * 8) as *const i8;
+
+            let ql1_0 = _mm256_loadu_si256(b1.add(h * 64) as *const __m256i);
+            let ql1_1 = _mm256_loadu_si256(b1.add(h * 64 + 32) as *const __m256i);
+            let qh1 = _mm256_loadu_si256(b1.add(128 + h * 32) as *const __m256i);
+            let sc1_h = b1.add(192 + h * 8) as *const i8;
+
+            let qs0 = [
+                _mm256_or_si256(_mm256_and_si256(ql0_0, m4), _mm256_and_si256(_mm256_slli_epi16(qh0, 4), m2)),
+                _mm256_or_si256(_mm256_and_si256(ql0_1, m4), _mm256_and_si256(_mm256_slli_epi16(qh0, 2), m2)),
+                _mm256_or_si256(_mm256_and_si256(_mm256_srli_epi16(ql0_0, 4), m4), _mm256_and_si256(qh0, m2)),
+                _mm256_or_si256(_mm256_and_si256(_mm256_srli_epi16(ql0_1, 4), m4), _mm256_and_si256(_mm256_srli_epi16(qh0, 2), m2)),
+            ];
+            let qs1 = [
+                _mm256_or_si256(_mm256_and_si256(ql1_0, m4), _mm256_and_si256(_mm256_slli_epi16(qh1, 4), m2)),
+                _mm256_or_si256(_mm256_and_si256(ql1_1, m4), _mm256_and_si256(_mm256_slli_epi16(qh1, 2), m2)),
+                _mm256_or_si256(_mm256_and_si256(_mm256_srli_epi16(ql1_0, 4), m4), _mm256_and_si256(qh1, m2)),
+                _mm256_or_si256(_mm256_and_si256(_mm256_srli_epi16(ql1_1, 4), m4), _mm256_and_si256(_mm256_srli_epi16(qh1, 2), m2)),
+            ];
+
+            for g in 0..4 {
+                let q8_g = _mm256_loadu_si256(q8_h.add(g * 32) as *const __m256i);
+
+                let s00 = *sc0_h.add(g * 2) as i32;
+                let s01 = *sc0_h.add(g * 2 + 1) as i32;
+                sum_sub0 += s00 * (bs_h[g * 2] as i32) + s01 * (bs_h[g * 2 + 1] as i32);
+                let sc0_16 = _mm256_set_m128i(_mm_set1_epi16(s01 as i16), _mm_set1_epi16(s00 as i16));
+                sum_pos0 = _mm256_add_epi32(sum_pos0, _mm256_madd_epi16(_mm256_maddubs_epi16(qs0[g], q8_g), sc0_16));
+
+                let s10 = *sc1_h.add(g * 2) as i32;
+                let s11 = *sc1_h.add(g * 2 + 1) as i32;
+                sum_sub1 += s10 * (bs_h[g * 2] as i32) + s11 * (bs_h[g * 2 + 1] as i32);
+                let sc1_16 = _mm256_set_m128i(_mm_set1_epi16(s11 as i16), _mm_set1_epi16(s10 as i16));
+                sum_pos1 = _mm256_add_epi32(sum_pos1, _mm256_madd_epi16(_mm256_maddubs_epi16(qs1[g], q8_g), sc1_16));
+            }
+        }
+
+        let s0 = _mm_add_epi32(_mm256_castsi256_si128(sum_pos0), _mm256_extracti128_si256(sum_pos0, 1));
+        let s0 = _mm_add_epi32(s0, _mm_srli_si128(s0, 8));
+        let pos0 = _mm_cvtsi128_si32(_mm_add_epi32(s0, _mm_srli_si128(s0, 4)));
+
+        let s1 = _mm_add_epi32(_mm256_castsi256_si128(sum_pos1), _mm256_extracti128_si256(sum_pos1, 1));
+        let s1 = _mm_add_epi32(s1, _mm_srli_si128(s1, 8));
+        let pos1 = _mm_cvtsi128_si32(_mm_add_epi32(s1, _mm_srli_si128(s1, 4)));
+
+        sumf0 += d0 * y.d * ((pos0 - 32 * sum_sub0) as f32);
+        sumf1 += d1 * y.d * ((pos1 - 32 * sum_sub1) as f32);
+    }
+
+    (sumf0, sumf1)
 }
 
 #[cfg(target_arch = "x86_64")]

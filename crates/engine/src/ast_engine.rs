@@ -3156,7 +3156,10 @@ impl AstMicroEngine {
 
         // 2. Pass all tokens through layers, layer-by-layer (layer-outer)
         let window = self.rolling_window.max(1);
-        let batch_cap = if trace.is_none() && n_tokens >= 4 {
+        let batch_cap = if trace.is_none()
+            && n_tokens >= 4
+            && std::env::var_os("NIOXS_NO_BATCH").is_none()
+        {
             n_tokens.min(16)
         } else {
             0
@@ -3804,7 +3807,7 @@ impl AstMicroEngine {
         let (out_norms, _) = self.forward_batch_layer_outer(&batch, current_pos)?;
 
         let mut matched_drafts = 0;
-        let mut final_token = 0;
+        let mut final_token: Option<u32> = None;
         let mut final_is_eos = false;
         let mut accepted_tokens = Vec::with_capacity(batch.len() + 1);
         let mut local_history: Vec<u32> = gen_history.to_vec();
@@ -3813,7 +3816,7 @@ impl AstMicroEngine {
             let true_tok =
                 self.sample_token_from_x_norm(&out_norms[i], None, &local_history, false)?;
             if is_eos(true_tok) {
-                final_token = true_tok;
+                final_token = Some(true_tok);
                 final_is_eos = true;
                 break;
             }
@@ -3823,7 +3826,7 @@ impl AstMicroEngine {
                 accepted_tokens.push(drafts[i]);
                 local_history.push(drafts[i]);
             } else {
-                final_token = true_tok;
+                final_token = Some(true_tok);
                 break;
             }
         }
@@ -3831,11 +3834,11 @@ impl AstMicroEngine {
         let next_pos = current_pos + 1 + matched_drafts;
         self.truncate_cache(next_pos);
 
-        if final_token != 0 {
-            accepted_tokens.push(final_token);
+        if let Some(tok) = final_token {
+            accepted_tokens.push(tok);
         }
 
-        let next_confirmed = final_token;
+        let next_confirmed = final_token.unwrap_or(0);
 
         let drafts_proposed = drafts.len();
 
@@ -3876,7 +3879,7 @@ impl AstMicroEngine {
             let true_tok2 =
                 self.sample_token_from_x_norm(&out_norms[1], None, &local_history, false)?;
 
-            let eos2 = is_eos(true_tok2) || true_tok2 == 0;
+            let eos2 = is_eos(true_tok2);
             let (accepted, next_pos, last_confirmed) = if !eos2 {
                 (vec![true_tok1, true_tok2], stream_pos + 2, true_tok2)
             } else {
@@ -3916,7 +3919,7 @@ impl AstMicroEngine {
             self.scratch.x.copy_from_slice(&activations[0]);
             self.scratch.x_norm.copy_from_slice(&out_norms[0]);
 
-            let eos1 = is_eos(true_tok1) || true_tok1 == 0;
+            let eos1 = is_eos(true_tok1);
 
             // Predict next draft token from token 0's normalized hidden state only if caller requested
             let next_draft_tok = if predict_next_medusa && !eos1 && self.medusa_head.is_some() {
@@ -3957,7 +3960,7 @@ impl AstMicroEngine {
 
         // 1. Verify token 0 (current_confirmed)
         let true_tok1 = self.sample_token_from_x_norm(&out_norms[0], None, gen_history, false)?;
-        let eos1 = is_eos(true_tok1) || true_tok1 == 0;
+        let eos1 = is_eos(true_tok1);
 
         if true_tok1 != draft_tok1 || eos1 {
             // MISS on draft 1! Reject both drafts.
@@ -3978,7 +3981,7 @@ impl AstMicroEngine {
         let mut hist1 = gen_history.to_vec();
         hist1.push(true_tok1);
         let true_tok2 = self.sample_token_from_x_norm(&out_norms[1], None, &hist1, false)?;
-        let eos2 = is_eos(true_tok2) || true_tok2 == 0;
+        let eos2 = is_eos(true_tok2);
 
         if true_tok2 != draft_tok2 || eos2 {
             // MATCH on 1, MISS on draft 2! Reject draft 2.
@@ -3999,7 +4002,7 @@ impl AstMicroEngine {
         let mut hist2 = hist1;
         hist2.push(true_tok2);
         let true_tok3 = self.sample_token_from_x_norm(&out_norms[2], None, &hist2, false)?;
-        let eos3 = is_eos(true_tok3) || true_tok3 == 0;
+        let eos3 = is_eos(true_tok3);
 
         self.scratch.x.copy_from_slice(&activations[2]);
         self.scratch.x_norm.copy_from_slice(&out_norms[2]);

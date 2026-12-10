@@ -172,8 +172,24 @@ async fn run_single_turn_streaming(
             {
                 continue;
             }
+            if "<think>".starts_with(trimmed) && trimmed.len() < "<think>".len() {
+                continue;
+            }
+            if let Some(after_open) = trimmed.strip_prefix("<think>") {
+                if let Some(close_idx) = after_open.find("</think>") {
+                    if after_open[..close_idx].trim().is_empty() {
+                        let rest = after_open[close_idx + "</think>".len()..].to_string();
+                        first_buf = rest;
+                        continue;
+                    }
+                } else if after_open.trim().is_empty()
+                    || "</think>".starts_with(after_open.trim_start())
+                {
+                    continue;
+                }
+            }
             checked_first = true;
-            if !trimmed.starts_with("<|begin_of_thought|>") {
+            if !trimmed.starts_with("<|begin_of_thought|>") && !trimmed.starts_with("<think>") {
                 out.push_str("<|begin_of_thought|>\n");
                 flow.push("<|begin_of_thought|>\n");
             }
@@ -190,7 +206,7 @@ async fn run_single_turn_streaming(
             || out.contains("<|ending_of_solution|>")
             || out.contains("</|ending_of_solution|>")
             || out.contains("</solution>")
-            || out.matches("<|begin_of_thought|>").count() >= 2
+            || (out.matches("<|begin_of_thought|>").count() >= 2 && has_answer_after_thought(&out))
         {
             flow.push(&chunk);
             break;

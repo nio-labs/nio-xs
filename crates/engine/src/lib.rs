@@ -2525,7 +2525,7 @@ impl AstEngine {
 
                             let mut stopped = false;
                             for &tok in &outcome.accepted_tokens {
-                                if !is_eos(tok) && tok != 0 {
+                                if !is_eos(tok) {
                                     let prev_p2 = if gen_tokens.len() >= 2 {
                                         Some(gen_tokens[gen_tokens.len() - 2])
                                     } else {
@@ -2597,7 +2597,7 @@ impl AstEngine {
 
                             let mut stopped = false;
                             for &tok in &outcome.accepted_tokens {
-                                if !is_eos(tok) && tok != 0 {
+                                if !is_eos(tok) {
                                     let prev_p2 = if gen_tokens.len() >= 2 {
                                         Some(gen_tokens[gen_tokens.len() - 2])
                                     } else {

@@ -2044,7 +2044,23 @@ impl GemvTask {
                                 x_q8_k_ptr as *const crate::quants::BlockQ8_K,
                                 n_cols / 256,
                             );
-                            for r in start_r..end_r {
+                            let mut r = start_r;
+                            while r + 1 < end_r {
+                                let r0 = std::slice::from_raw_parts(
+                                    (weight_ptr as *const u8).add(r * row_bytes),
+                                    row_bytes,
+                                );
+                                let r1 = std::slice::from_raw_parts(
+                                    (weight_ptr as *const u8).add((r + 1) * row_bytes),
+                                    row_bytes,
+                                );
+                                let (v0, v1) =
+                                    crate::quants::vec_dot_q4_k_q8_k_2rows_avx2(r0, r1, ys);
+                                out[r] = v0;
+                                out[r + 1] = v1;
+                                r += 2;
+                            }
+                            if r < end_r {
                                 let r_bytes = std::slice::from_raw_parts(
                                     (weight_ptr as *const u8).add(r * row_bytes),
                                     row_bytes,
@@ -2096,7 +2112,23 @@ impl GemvTask {
                                 x_q8_k_ptr as *const crate::quants::BlockQ8_K,
                                 n_cols / 256,
                             );
-                            for r in start_r..end_r {
+                            let mut r = start_r;
+                            while r + 1 < end_r {
+                                let r0 = std::slice::from_raw_parts(
+                                    (weight_ptr as *const u8).add(r * row_bytes),
+                                    row_bytes,
+                                );
+                                let r1 = std::slice::from_raw_parts(
+                                    (weight_ptr as *const u8).add((r + 1) * row_bytes),
+                                    row_bytes,
+                                );
+                                let (v0, v1) =
+                                    crate::quants::vec_dot_q6_k_q8_k_2rows_avx2(r0, r1, ys);
+                                out[r] = v0;
+                                out[r + 1] = v1;
+                                r += 2;
+                            }
+                            if r < end_r {
                                 let r_bytes = std::slice::from_raw_parts(
                                     (weight_ptr as *const u8).add(r * row_bytes),
                                     row_bytes,
@@ -3154,34 +3186,71 @@ impl GemvTask {
                 let suppressed =
                     std::slice::from_raw_parts(suppressed_ptr as *const u32, suppressed_len);
                 let pen = repeat_penalty;
+                let has_avx2 = is_x86_feature_detected!("avx2")
+                    && is_x86_feature_detected!("fma")
+                    && is_x86_feature_detected!("f16c");
+                let ys_q8k = std::slice::from_raw_parts(
+                    x_q8_k_ptr as *const crate::quants::BlockQ8_K,
+                    nb,
+                );
+                let block_type_bytes = bytes_per_token / nb;
 
                 let mut best_score = f32::NEG_INFINITY;
                 let mut best_tok = worker_start as u32;
 
-                for tok_id in (worker_start as u32)..(worker_end as u32) {
-                    if (suppress_eos
+                let is_blocked = |tok_id: u32| -> bool {
+                    (suppress_eos
                         && (tok_id == 0
                             || tok_id == 1
                             || tok_id == 2
                             || tok_id == 151645
                             || tok_id == 151643))
                         || (!suppressed.is_empty() && suppressed.contains(&tok_id))
-                    {
+                };
+
+                let mut tok_id = worker_start as u32;
+                if has_avx2 && (block_type_bytes == 144 || block_type_bytes == 210) {
+                    while (tok_id as usize) + 1 < worker_end {
+                        let t0 = tok_id;
+                        let t1 = tok_id + 1;
+                        let r0_ptr = (weight_ptr as *const u8).add((t0 as usize) * bytes_per_token);
+                        let r1_ptr = r0_ptr.add(bytes_per_token);
+                        let r0 = std::slice::from_raw_parts(r0_ptr, bytes_per_token);
+                        let r1 = std::slice::from_raw_parts(r1_ptr, bytes_per_token);
+                        let (v0, v1) = if block_type_bytes == 144 {
+                            crate::quants::vec_dot_q4_k_q8_k_2rows_avx2(r0, r1, ys_q8k)
+                        } else {
+                            crate::quants::vec_dot_q6_k_q8_k_2rows_avx2(r0, r1, ys_q8k)
+                        };
+                        if !is_blocked(t0) && v0 > best_score {
+                            let s0 = crate::decoding::repetition_score(v0, t0, recent_slice, pen);
+                            if s0 > best_score {
+                                best_score = s0;
+                                best_tok = t0;
+                            }
+                        }
+                        if !is_blocked(t1) && v1 > best_score {
+                            let s1 = crate::decoding::repetition_score(v1, t1, recent_slice, pen);
+                            if s1 > best_score {
+                                best_score = s1;
+                                best_tok = t1;
+                            }
+                        }
+                        tok_id += 2;
+                    }
+                }
+
+                while (tok_id as usize) < worker_end {
+                    if is_blocked(tok_id) {
+                        tok_id += 1;
                         continue;
                     }
                     let row_offset = (tok_id as usize) * bytes_per_token;
                     let row_ptr = (weight_ptr as *const u8).add(row_offset);
-                    let val = match bytes_per_token / nb {
+                    let val = match block_type_bytes {
                         144 => {
-                            if is_x86_feature_detected!("avx2")
-                                && is_x86_feature_detected!("fma")
-                                && is_x86_feature_detected!("f16c")
-                            {
+                            if has_avx2 {
                                 let r_bytes = std::slice::from_raw_parts(row_ptr, bytes_per_token);
-                                let ys_q8k = std::slice::from_raw_parts(
-                                    x_q8_k_ptr as *const crate::quants::BlockQ8_K,
-                                    nb,
-                                );
                                 crate::quants::vec_dot_q4_k_q8_k_avx2(r_bytes, ys_q8k)
                             } else {
                                 let xs = std::slice::from_raw_parts(row_ptr as *const BlockQ4K, nb);
@@ -3189,15 +3258,8 @@ impl GemvTask {
                             }
                         }
                         210 => {
-                            if is_x86_feature_detected!("avx2")
-                                && is_x86_feature_detected!("fma")
-                                && is_x86_feature_detected!("f16c")
-                            {
+                            if has_avx2 {
                                 let r_bytes = std::slice::from_raw_parts(row_ptr, bytes_per_token);
-                                let ys_q8k = std::slice::from_raw_parts(
-                                    x_q8_k_ptr as *const crate::quants::BlockQ8_K,
-                                    nb,
-                                );
                                 crate::quants::vec_dot_q6_k_q8_k_avx2(r_bytes, ys_q8k)
                             } else {
                                 let xs =
@@ -3211,13 +3273,13 @@ impl GemvTask {
                         }
                     };
                     if val > best_score {
-                        let mut score = val;
-                        score = crate::decoding::repetition_score(score, tok_id, recent_slice, pen);
+                        let score = crate::decoding::repetition_score(val, tok_id, recent_slice, pen);
                         if score > best_score {
                             best_score = score;
                             best_tok = tok_id;
                         }
                     }
+                    tok_id += 1;
                 }
                 let top_toks = std::slice::from_raw_parts_mut(top_tok_ptr as *mut u32, num_workers);
                 let top_scores =
@@ -3276,7 +3338,7 @@ impl SpinThreadPool {
             .filter(|&n| n > 0)
             .unwrap_or_else(|| {
                 std::thread::available_parallelism()
-                    .map(|n| n.get().min(8))
+                    .map(|n| n.get().min(4))
                     .unwrap_or(4)
             });
         let shared = Arc::new(SharedState {
