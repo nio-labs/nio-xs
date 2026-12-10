@@ -247,7 +247,30 @@ async fn microlm_chat_handler(
         if let Some(eng) = cache.get(model_name) {
             eng.clone()
         } else {
-            match nioxs_engine::AstEngine::for_model(model_name) {
+            let loaded = if model_name.starts_with("rhino-") {
+                let models_dir = nioxs_artifacts::resolve_models_dir();
+                let candidates = [
+                    models_dir.join(format!("{model_name}-q4_k_m.gguf")),
+                    models_dir.join(format!("{model_name}.gguf")),
+                ];
+                match candidates.into_iter().find(|p| p.is_file()) {
+                    Some(path) => {
+                        let tok = nioxs_sdk::routing::resolve_rhino_tokenizer(&models_dir);
+                        let mut eng = nioxs_engine::AstEngine::from_paths(path, tok);
+                        if let Ok(dev) = std::env::var("NIOXS_DEVICE") {
+                            eng.set_device_preference(nioxs_engine::DevicePreference::parse(&dev));
+                        }
+                        Ok(eng)
+                    }
+                    None => Err(anyhow::anyhow!(
+                        "Rhino model '{model_name}' not found in {}",
+                        models_dir.display()
+                    )),
+                }
+            } else {
+                nioxs_engine::AstEngine::for_model(model_name)
+            };
+            match loaded {
                 Ok(eng) => {
                     cache.insert(model_name.to_string(), eng.clone());
                     eng
@@ -288,6 +311,10 @@ async fn microlm_chat_handler(
         }
         "nio-cuda" | "cuda" => {
             "You are Nio, a high-performance terminal coding assistant. Deliver accurate, well-structured code solutions."
+        }
+        m if m.starts_with("rhino-") => {
+            let role = nioxs_sdk::routing::parse_rhino_route(m);
+            nioxs_sdk::routing::system_prompt_for_rhino(role)
         }
         _ => {
             "You are Nio, a lightweight AI coding assistant for the terminal. Answer questions accurately, clearly, and thoroughly. For greetings, give a warm 1-sentence greeting and ask what to code. Do not output unrequested code, ray tracing, or headers."
@@ -650,6 +677,7 @@ async fn chat(
         }
         "nio-viper" | "viper" => return microlm_chat_handler("nio-viper", request, None).await,
         "nio-cuda" | "cuda" => return microlm_chat_handler("nio-cuda", request, None).await,
+        m if m.starts_with("rhino-") => return microlm_chat_handler(m, request, None).await,
         _ => {}
     }
     let turn_override = match headers.get("x-nioxs-turn-id") {
