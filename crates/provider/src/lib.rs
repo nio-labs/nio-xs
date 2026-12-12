@@ -126,33 +126,43 @@ async fn models(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
             "provider authentication required",
         );
     }
-    let ray_name = "NioRay — Keystroke Predator (Streaming Reflex 24L, < 86 MB RAM)";
-    let names = [
-        "NioCuda — Tactical Swarm Conductor & Orchestrator",
-        ray_name,
-        "NioViper — Tactical Striker (Shell Reflex 8L, < 47 MB RAM)",
-        "Manta — Systems Guru & DAG Architect (24L, < 235 MB RAM)",
-        "Beluga — Sovereign Lead Architect (28L, < 295 MB RAM)",
-        "Blue — Sovereign Reflex Lead Companion (32L, < 180 MB RAM)",
-        "Tiger — Sovereign Vibe Coder & Daily Workhorse (36L, 3.0B, < 720 MB RAM)",
-        "Cheetah — Sovereign Code Sprinter (28L, 1.5B, < 450 MB RAM)",
-        "Fox — Sovereign Articulate Mentor & Rubber Duck (36L, 3.0B, < 720 MB RAM)",
-        "Rabbit — Sovereign Deep Thinker & Root-Cause Detective (36L, 3.0B, < 720 MB RAM)",
-        "Fin — Grand-Master Apex Systems Council & Router (28L, 1.5B, < 850 MB RAM)",
-        "Fin Base — Council Speaker & Router (28L, 1.5B, < 850 MB RAM)",
-        "Fin Kernel — Bare-Metal POSIX & Concurrency Specialist (28L, 1.5B, < 850 MB RAM)",
-        "Fin SQL — SQL Dialect & Transpilation Specialist (24L, 0.5B, < 350 MB RAM)",
-        "Fin Concurrency — Lock-Free Atomics & Memory Ordering Specialist (28L, 1.5B, < 850 MB RAM)",
-        "Fin Raft — Distributed Consensus & State Machine Specialist (28L, 1.5B, < 850 MB RAM)",
-        "Orca Nano — 0.5B×13 Sovereign Pod Fleet (85.37% HumanEval, ~4.9 GB)",
-        "Orca Mini — 1.5B×13 Sovereign Pod Fleet (86.59% HumanEval, ~12.2 GB)",
-        "Skate — Resident Micro-Guru & Edge Companion (v-µLM Companion, < 50 MB RAM)",
-        "NioNano — Intent Reflex & MicroLM (~0.5M, sub-0.1ms)",
-        "NioMicro — Contextual Policy Decision Arbiter (5.0M / cluster)",
-        "NioMask — Byte-Stream Privacy & Secret Redactor (1.1M, sub-0.2ms)",
-        "NioMini — Predictive Defect & Quality Forecaster (7.1M, sub-5ms)",
+    let catalog: &[(&str, &str)] = &[
+        ("orca-xxs", "Orca-XXS (70M Pruned & Distilled)"),
+        ("orca-xs", "Orca-XS (135M Micro-Pod Fleet)"),
+        ("orca-s", "Orca-S (135M Lead + 0.5B Pods)"),
+        ("orca-nano", "Orca-Nano (0.5B Pod Fleet)"),
+        ("orca-mini", "Orca-Mini (1.5B Pod Fleet)"),
+        ("orca-omni", "Orca-Omni (0.5B Lead + 1.5B+ Heavy Pods)"),
+        ("orca-packs", "Orca-Packs (Domain Pod Packs)"),
+        ("mink-xxs", "Mink-XXS (Ultra-Light Edge Companion)"),
+        ("mink-xs", "Mink-XS (2x135M Edge Companion)"),
+        ("mink-s", "Mink-S (0.5B IQ3_XXS Reflex)"),
+        ("mink-1.5b", "Mink-1.5B (0.5B Scout + 1.5B Builder)"),
+        ("mink-pro-3b", "Mink-Pro-3B"),
+        ("owl-xs", "Owl-XS (135M Atlas)"),
+        ("owl", "Owl (0.5B Atlas)"),
+        ("rhino-flash", "Rhino Flash (0.6B Lead + 1.7B Specialist)"),
+        ("rhino-pro-flash", "Rhino Pro Flash (0.6B Lead + 1.7B Uncensored)"),
+        ("rhino", "Rhino (2x1.7B Parallel)"),
+        ("rhino-pro", "Rhino Pro (2x1.7B Uncensored)"),
+        ("rhino-max", "Rhino Max (2x4B Parallel)"),
+        ("rhino-pro-max", "Rhino Pro Max (2x4B Uncensored)"),
     ];
-    let data: Vec<Value> = MODELS.iter().zip(names).map(|(id, name)| json!({"id":id,"object":"model","created":0,"owned_by":PROVIDER,"name":name,"type":"language","free":true})).collect();
+    let data: Vec<Value> = catalog
+        .iter()
+        .map(|(id, name)| {
+            json!({
+                "id": id,
+                "object": "model",
+                "created": 0,
+                "owned_by": PROVIDER,
+                "name": name,
+                "type": "language",
+                "free": true
+            })
+        })
+        .collect();
+    let _ = MODELS;
     Json(json!({"object":"list","data":data})).into_response()
 }
 
@@ -3096,7 +3106,11 @@ src/engine*
             .iter()
             .map(|m| m["id"].as_str().unwrap())
             .collect();
-        assert_eq!(ids, MODELS);
+        assert!(ids.contains(&"orca-nano"));
+        assert!(ids.contains(&"mink-xxs"));
+        assert!(ids.contains(&"owl"));
+        assert!(ids.contains(&"rhino"));
+        assert!(!ids.contains(&"nio-cuda"));
     }
 
     #[test]
