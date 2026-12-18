@@ -457,7 +457,7 @@ async fn microlm_chat_handler(
                     .map(|d| d.as_nanos())
                     .unwrap_or(0)
             );
-            if request.stream.unwrap_or(false) {
+            if request.stream {
                 let chunks = [
                     format!(
                         "data: {}\n\n",
