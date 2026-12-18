@@ -1059,7 +1059,11 @@ Environment: NIOXS_LISTEN (127.0.0.1:7460), NIOXS_DEVICE (auto|cpu|gpu), NIOXS_D
             }
             println!(
                 "✔ All production models {} and verified.",
-                if force_update { "updated" } else { "downloaded" }
+                if force_update {
+                    "updated"
+                } else {
+                    "downloaded"
+                }
             );
             return Ok(());
         }
@@ -1237,7 +1241,16 @@ Environment: NIOXS_LISTEN (127.0.0.1:7460), NIOXS_DEVICE (auto|cpu|gpu), NIOXS_D
             || cmd.starts_with("fin")
             || matches!(
                 cmd,
-                "viper" | "skate" | "manta" | "beluga" | "blue" | "tiger" | "fox" | "rabbit" | "cheetah" | "penguin"
+                "viper"
+                    | "skate"
+                    | "manta"
+                    | "beluga"
+                    | "blue"
+                    | "tiger"
+                    | "fox"
+                    | "rabbit"
+                    | "cheetah"
+                    | "penguin"
             );
         if is_model_cmd && std::io::IsTerminal::is_terminal(&std::io::stdin()) {
             let models_dir = nioxs_artifacts::resolve_models_dir();
@@ -3508,12 +3521,8 @@ async fn run_mink_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
         nioxs_artifacts::ensure_fleet_ready("Mink XS fleet", &["mink-xs-"], None);
     } else if opts.use_baby && !opts.use_xs {
         if !models_dir.join("mink-s-reflex-0.5b-iq3_xxs.gguf").is_file()
-            && !models_dir
-                .join("mink-s-reflex-0.5b-iq3_xxs.gguf")
-                .is_file()
-            && !models_dir
-                .join("mink-s-reflex-0.5b-iq3_s.gguf")
-                .is_file()
+            && !models_dir.join("mink-s-reflex-0.5b-iq3_xxs.gguf").is_file()
+            && !models_dir.join("mink-s-reflex-0.5b-iq3_s.gguf").is_file()
         {
             eprintln!("\x1b[1;36m[Mink S]\x1b[0m Auto-pulling missing Mink S model...");
             let _ = nioxs_artifacts::ensure_model_ready("mink-s-reflex", None);
@@ -3535,6 +3544,8 @@ async fn run_mink_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
             None
         } else {
             [
+                models_dir.join("mink-s-reflex-0.5b-q4_k_m.gguf"),
+                models_dir.join("mink-scout-0.5b-q4_k_m.gguf"),
                 models_dir.join("mink-s-reflex-0.5b-iq3_xxs.gguf"),
                 models_dir.join("mink-s-reflex-0.5b-iq3_s.gguf"),
             ]
@@ -3556,18 +3567,14 @@ async fn run_mink_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
                     models_dir.display()
                 )
             })?;
-            let xs_scout = [
-                models_dir.join("mink-xs-scout-135m-q4_k_m.gguf"),
-            ]
-            .into_iter()
-            .find(|p| p.is_file())
-            .unwrap_or_else(|| models_dir.join("mink-xs-scout-135m-q4_k_m.gguf"));
-            let xs_builder = [
-                models_dir.join("mink-xs-builder-135m-q4_k_m.gguf"),
-            ]
-            .into_iter()
-            .find(|p| p.is_file())
-            .unwrap_or_else(|| models_dir.join("mink-xs-builder-135m-q4_k_m.gguf"));
+            let xs_scout = [models_dir.join("mink-xs-scout-135m-q4_k_m.gguf")]
+                .into_iter()
+                .find(|p| p.is_file())
+                .unwrap_or_else(|| models_dir.join("mink-xs-scout-135m-q4_k_m.gguf"));
+            let xs_builder = [models_dir.join("mink-xs-builder-135m-q4_k_m.gguf")]
+                .into_iter()
+                .find(|p| p.is_file())
+                .unwrap_or_else(|| models_dir.join("mink-xs-builder-135m-q4_k_m.gguf"));
             (tok, xs_scout, xs_builder)
         }
     } else {
@@ -3660,8 +3667,8 @@ async fn run_mink_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
             continue;
         }
         if let Some(target) = input.strip_prefix("/forget ") {
-            let n = mink::forget_memories(&mem_path, target.trim())
-                .map_err(|e| anyhow::anyhow!(e))?;
+            let n =
+                mink::forget_memories(&mem_path, target.trim()).map_err(|e| anyhow::anyhow!(e))?;
             println!("✔ Forgot {n} memory entry(s).");
             continue;
         }
@@ -3713,14 +3720,11 @@ async fn run_mink_turn(
 
     let mut memories = mink::retrieve_memories(mem_path, prompt, 3);
     memories.retain(|m| m.source != "healed");
-    let taught_name = mink::load_memories(mem_path)
-        .into_iter()
-        .rev()
-        .find(|m| {
-            let t = m.trigger.to_ascii_lowercase();
-            let c = m.content.to_ascii_lowercase();
-            t.contains("your name") || c.contains("your name is") || c.contains("name is")
-        });
+    let taught_name = mink::load_memories(mem_path).into_iter().rev().find(|m| {
+        let t = m.trigger.to_ascii_lowercase();
+        let c = m.content.to_ascii_lowercase();
+        t.contains("your name") || c.contains("your name is") || c.contains("name is")
+    });
     let mem_block = if memories.is_empty() {
         String::new()
     } else {
@@ -3828,7 +3832,7 @@ async fn run_mink_turn(
             .file_name()
             .and_then(|s| s.to_str())
             .is_some_and(|n| {
-                n.starts_with("mink-s-reflex-0.5b")
+                n.starts_with("mink-s-reflex-0.5b") || n.starts_with("mink-scout-0.5b")
             });
     let using_builder = (tools_enabled || auto_need_code || used_web || !scout_path.is_file())
         && builder_path.is_file();
@@ -3872,8 +3876,10 @@ async fn run_mink_turn(
             } else {
                 scout_path.to_path_buf()
             };
-            let mut dom_eng =
-                nioxs_engine::AstEngine::from_paths(cls_model.clone(), tokenizer_path.to_path_buf());
+            let mut dom_eng = nioxs_engine::AstEngine::from_paths(
+                cls_model.clone(),
+                tokenizer_path.to_path_buf(),
+            );
             dom_eng.set_device_preference(opts.device_pref);
             let dom_prompt = format!(
                 "<|im_start|>system\nWhat programming language or domain is this? Reply with 1 word from: {} (or NONE).<|im_end|>\n<|im_start|>user\n{prompt}<|im_end|>\n<|im_start|>assistant\n",
@@ -3891,7 +3897,9 @@ async fn run_mink_turn(
                     }
                 }
             }
-            reusable_engine = Some((cls_model, dom_eng));
+            if !using_reflex_05b {
+                reusable_engine = Some((cls_model, dom_eng));
+            }
         }
     }
     if opts.verbose {
@@ -3948,18 +3956,14 @@ async fn run_mink_turn(
         ""
     };
     let sys = if using_reflex_05b {
-        "You are Nio Mink S (vMicroLM-Reflex), created by Nio Labs. Output clean, accurate code."
-            .to_string()
+        "You are Mink, a helpful and concise local AI assistant created by Nio Labs. Answer questions accurately, clearly, and naturally.".to_string()
     } else if opts.use_xs {
         "You are Nio Mink XS (135M edge companion), created by Nio Labs. Give one direct, concise answer or one clean code block, then stop. Always follow [Identity] and [Known User Facts] directly.".to_string()
     } else if opts.use_baby {
         if let Some((ref dom, _)) = selected_lora {
-            format!(
-                "You are Nio Mink ({dom}), created by Nio Labs. Output clean, accurate code."
-            )
+            format!("You are Nio Mink ({dom}), created by Nio Labs. Output clean, accurate code.")
         } else if think_enabled {
-            "You are Nio Mink, created by Nio Labs. Output clean, accurate code."
-                .to_string()
+            "You are Nio Mink, created by Nio Labs. Output clean, accurate code.".to_string()
         } else {
             "You are Nio Mink, created by Nio Labs. Be natural, concise, and accurate. Always follow [Identity] and [Known User Facts] directly.".to_string()
         }
@@ -3981,7 +3985,10 @@ async fn run_mink_turn(
             "You are Nio Mink ({dom}), created by Nio Labs. Write clean, concise, accurate code.{tool_menu}"
         )
     } else {
-        let lang_rule = if prompt.chars().any(|c| ('\u{4E00}'..='\u{9FFF}').contains(&c)) {
+        let lang_rule = if prompt
+            .chars()
+            .any(|c| ('\u{4E00}'..='\u{9FFF}').contains(&c))
+        {
             ""
         } else {
             " Always reply strictly in English and never switch languages mid-response."
@@ -4006,14 +4013,16 @@ async fn run_mink_turn(
         "<|im_start|>system\n{sys}<|im_end|>\n{history_chatml}<|im_start|>user\n{user_msg}<|im_end|>\n<|im_start|>assistant\n"
     );
 
-    let temp = if opts.use_xs {
-        0.10
+    let (temp, top_p) = if using_reflex_05b {
+        (0.25, 0.85)
+    } else if opts.use_xs {
+        (0.10, 0.90)
     } else if think_enabled {
-        0.20
+        (0.20, 0.90)
     } else if mink::looks_like_code_task(prompt, "") {
-        0.0
+        (0.0, 0.90)
     } else {
-        0.30
+        (0.30, 0.90)
     };
     let t0 = std::time::Instant::now();
     let mut engine = match reusable_engine {
@@ -4036,7 +4045,9 @@ async fn run_mink_turn(
         let think_prompt = format!(
             "<|im_start|>system\nWrite a brief 2-sentence internal note (under 40 words) planning how to answer, then end with </think>. Do NOT write the full answer.<|im_end|>\n<|im_start|>user\n{user_msg}<|im_end|>\n<|im_start|>assistant\n<think>\n"
         );
-        let mut t_rx = engine.generate_stream(think_prompt, 128, 0.20, 0.90).await?;
+        let mut t_rx = engine
+            .generate_stream(think_prompt, 128, 0.20, 0.90)
+            .await?;
         let mut think_body = String::new();
         let mut emitted_think_bytes: usize = 0;
         let mut stripped_open_tag = false;
@@ -4101,7 +4112,7 @@ async fn run_mink_turn(
         }
     }
     let mut rx = engine
-        .generate_stream(formatted_prompt.clone(), opts.max_tokens, temp, 0.90)
+        .generate_stream(formatted_prompt.clone(), opts.max_tokens, temp, top_p)
         .await?;
     let mut full_resp = String::new();
     let mut streamed_bytes: usize = 0;
@@ -4289,7 +4300,8 @@ async fn run_mink_turn(
                             "You are Nio Mink ({dom}), created by Nio Labs. Output clean, accurate code."
                         )
                     } else {
-                        "You are Nio Mink, created by Nio Labs. Output clean, accurate code.".to_string()
+                        "You are Nio Mink, created by Nio Labs. Output clean, accurate code."
+                            .to_string()
                     }
                 } else {
                     format!(
@@ -4331,7 +4343,9 @@ async fn run_mink_turn(
                 // Fall back to pure base builder (no LoRA) on fresh-restart rounds so
                 // an over-specialized LoRA cannot trap Mink Heal in the same failure mode.
                 if let Some((ref dom, ref lora_path)) = selected_lora {
-                    if !fresh_restart && !(opts.use_baby && !using_reflex_05b && dom == "python-async") {
+                    if !fresh_restart
+                        && !(opts.use_baby && !using_reflex_05b && dom == "python-async")
+                    {
                         let _ = b_engine
                             .attach_lora_head(&lora_path.to_string_lossy())
                             .await;
@@ -4603,7 +4617,11 @@ async fn run_orca_xs_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
     let repair_path = orca_xs::pod_gguf_path(&orca_dir, "repair-reasoner");
     let reason_path = {
         let r = orca_xs::pod_gguf_path(&orca_dir, "reasoner");
-        if r.is_file() { r } else { orca_xs::pod_gguf_path(&orca_dir, "reasoning-think") }
+        if r.is_file() {
+            r
+        } else {
+            orca_xs::pod_gguf_path(&orca_dir, "reasoning-think")
+        }
     };
     if !lead_path.is_file() {
         return Err(anyhow::anyhow!(
@@ -4643,9 +4661,18 @@ async fn run_orca_xs_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
     ]
     .iter()
     .any(|pfx| trimmed_l.starts_with(pfx))
-        && !["write ", "implement ", "create ", "build ", "fix ", "code ", "script ", "function "]
-            .iter()
-            .any(|v| trimmed_l.contains(v));
+        && ![
+            "write ",
+            "implement ",
+            "create ",
+            "build ",
+            "fix ",
+            "code ",
+            "script ",
+            "function ",
+        ]
+        .iter()
+        .any(|v| trimmed_l.contains(v));
     if web_query.is_none() && !asks_identity && scout_path.is_file() {
         if verbose {
             println!("\x1b[1;36m[Orca XS]\x1b[0m Step 1/4: Web Scout...");
@@ -4775,7 +4802,8 @@ async fn run_orca_xs_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
     let pod_sys = if asks_identity {
         "You are Orca XS (15x135M), created by Nio Labs — an ultra-light sequential micro-pod AI fleet. Answer directly and concisely.".to_string()
     } else if is_casual_chat {
-        "You are a friendly, helpful AI assistant. Reply in one short, natural sentence.".to_string()
+        "You are a friendly, helpful AI assistant. Reply in one short, natural sentence."
+            .to_string()
     } else {
         orca_xs::system_prompt_for_pod(&chosen_pod).to_string()
     };
@@ -4799,8 +4827,7 @@ async fn run_orca_xs_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
     draft_flow.finish();
     println!();
 
-    let should_verify =
-        force_verify.unwrap_or_else(|| mink::looks_like_code_task(&prompt, &draft));
+    let should_verify = force_verify.unwrap_or_else(|| mink::looks_like_code_task(&prompt, &draft));
 
     // 4. Anti-Hallucination Guard Pod (135M) — run when grounded by web or verifying code
     let mut grounded = true;
@@ -4946,8 +4973,19 @@ async fn run_orca_xs_cli(raw_args: Vec<String>) -> anyhow::Result<()> {
 fn ensure_orca_fleet_ready(tier: &str, _models_dir: &std::path::Path) {
     let (label, prefixes): (&str, &[&str]) = match tier {
         "nano" => ("Orca Nano fleet", &["orca-nano", "orca-tokenizer"]),
-        "omni" => ("Orca Omni fleet", &["orca-nano", "orca-mini", "orca-tokenizer"]),
-        "s" => ("Orca S fleet", &["orca-nano", "orca-xs-lead", "orca-xs-tokenizer", "orca-tokenizer"]),
+        "omni" => (
+            "Orca Omni fleet",
+            &["orca-nano", "orca-mini", "orca-tokenizer"],
+        ),
+        "s" => (
+            "Orca S fleet",
+            &[
+                "orca-nano",
+                "orca-xs-lead",
+                "orca-xs-tokenizer",
+                "orca-tokenizer",
+            ],
+        ),
         _ => ("Orca Mini fleet", &["orca-mini", "orca-tokenizer"]),
     };
     nioxs_artifacts::ensure_fleet_ready(label, prefixes, None);

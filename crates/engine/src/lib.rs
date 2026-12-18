@@ -822,15 +822,25 @@ struct LoadingStatus {
 
 impl LoadingStatus {
     fn start(model_path: &std::path::Path) -> Self {
+        use std::collections::HashSet;
         use std::io::{IsTerminal, Write};
-        let enabled = std::env::var_os("NIOXS_QUIET").is_none()
-            && (std::io::stderr().is_terminal()
-                || std::env::var_os("NIOXS_LOADING_STATUS").is_some());
+        use std::sync::{Mutex, OnceLock};
+        static SHOWN: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+
         let name = model_path
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or("model")
             .to_string();
+        let first_for_model = SHOWN
+            .get_or_init(|| Mutex::new(HashSet::new()))
+            .lock()
+            .map(|mut set| set.insert(name.clone()))
+            .unwrap_or(true);
+        let enabled = first_for_model
+            && std::env::var_os("NIOXS_QUIET").is_none()
+            && (std::io::stderr().is_terminal()
+                || std::env::var_os("NIOXS_LOADING_STATUS").is_some());
         if enabled {
             eprint!("\r\x1b[2K\x1b[2mLoading {name}...\x1b[0m");
             let _ = std::io::stderr().flush();
@@ -864,7 +874,6 @@ fn stream_runner_stdout(
 
     let mut raw = [0u8; 256];
     let mut utf8_buf: Vec<u8> = Vec::with_capacity(512);
-    let mut started = false;
     let mut line_buf = String::new();
     let mut line_flushed = false;
 
@@ -873,6 +882,9 @@ fn stream_runner_stdout(
             Ok(0) | Err(_) => break,
             Ok(n) => n,
         };
+        if let Some(st) = status.take() {
+            st.finish();
+        }
         utf8_buf.extend_from_slice(&raw[..n]);
 
         let valid_len = match std::str::from_utf8(&utf8_buf) {
@@ -886,26 +898,6 @@ fn stream_runner_stdout(
         utf8_buf.drain(..valid_len);
 
         for ch in chunk.chars() {
-            if !started {
-                if ch == '\n' {
-                    let trimmed = line_buf.trim();
-                    if trimmed == "assistant"
-                        || trimmed.starts_with("assistant:")
-                        || trimmed.starts_with("<|im_start|>assistant")
-                        || trimmed.contains("(truncated)")
-                    {
-                        started = true;
-                        if let Some(st) = status.as_deref_mut() {
-                            st.finish();
-                        }
-                    }
-                    line_buf.clear();
-                } else {
-                    line_buf.push(ch);
-                }
-                continue;
-            }
-
             if ch == '\n' {
                 let trimmed = line_buf.trim();
                 if !line_flushed {
@@ -960,11 +952,9 @@ fn stream_runner_stdout(
         }
     }
 
-    if started && !line_flushed && !line_buf.is_empty() {
+    if !line_flushed && !line_buf.is_empty() {
         let trimmed = line_buf.trim();
-        if !trimmed.starts_with("[ Prompt:")
-            && !trimmed.starts_with("Exiting...")
-            && trimmed != ">"
+        if !trimmed.starts_with("[ Prompt:") && !trimmed.starts_with("Exiting...") && trimmed != ">"
         {
             let _ = tx.blocking_send(line_buf);
         }
@@ -1933,8 +1923,7 @@ impl AstEngine {
                     let tokenizer_path = self.tokenizer_path.clone();
                     let prompt_clone = prompt.clone();
                     tokio::task::spawn_blocking(move || -> Result<_> {
-                        let (context_limit, total_layers) =
-                            read_runner_gguf_metadata(&model_path)?;
+                        let (context_limit, total_layers) = read_runner_gguf_metadata(&model_path)?;
                         let tokens = if !prompt_clone.is_empty()
                             && prompt_clone
                                 .len()
@@ -2332,19 +2321,18 @@ impl AstEngine {
                 }
             }
 
-            let sys_prefix_tokens: Option<Vec<u32>> = if !disable_prefix_cache
-                && bundle.cached_prefix.is_empty()
-            {
-                sys_text.and_then(|text| {
-                    bundle
-                        .tokenizer
-                        .encode(text.as_str(), false)
-                        .ok()
-                        .map(|enc| enc.get_ids().to_vec())
-                })
-            } else {
-                None
-            };
+            let sys_prefix_tokens: Option<Vec<u32>> =
+                if !disable_prefix_cache && bundle.cached_prefix.is_empty() {
+                    sys_text.and_then(|text| {
+                        bundle
+                            .tokenizer
+                            .encode(text.as_str(), false)
+                            .ok()
+                            .map(|enc| enc.get_ids().to_vec())
+                    })
+                } else {
+                    None
+                };
 
             let sys_prefix_len = sys_prefix_tokens.as_ref().map(|p| p.len());
 
@@ -2899,10 +2887,14 @@ mod tests {
         .join()
         .unwrap();
 
-        let chunk1 = rx.blocking_recv().expect("Should flush first token immediately");
+        let chunk1 = rx
+            .blocking_recv()
+            .expect("Should flush first token immediately");
         assert_eq!(chunk1, "Hello");
 
-        let chunk2 = rx.blocking_recv().expect("Should flush second token immediately");
+        let chunk2 = rx
+            .blocking_recv()
+            .expect("Should flush second token immediately");
         assert_eq!(chunk2, " world");
     }
 
