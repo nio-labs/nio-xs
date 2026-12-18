@@ -1082,7 +1082,14 @@ impl AstEngine {
         let is_rabbit = p_str.contains("rabbit");
         let is_fox = p_str.contains("fox");
         let is_hydra = p_str.contains("hydra");
-        let is_tiger = p_str.contains("tiger") && !is_rabbit && !is_fox && !is_hydra;
+        let is_tiger = (p_str.contains("tiger")
+            || p_str.contains("mink")
+            || p_str.contains("owl")
+            || p_str.contains("rhino")
+            || p_str.contains("orca"))
+            && !is_rabbit
+            && !is_fox
+            && !is_hydra;
         Self {
             bundle: Arc::new(Mutex::new(None)),
             model_path,

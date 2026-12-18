@@ -281,6 +281,8 @@ async fn microlm_chat_handler(
                 let models_dir = nioxs_artifacts::resolve_models_dir();
                 let candidates: Vec<std::path::PathBuf> = match model_name {
                     "mink-s" => vec![
+                        models_dir.join("mink-s-reflex-0.5b-q4_k_m.gguf"),
+                        models_dir.join("mink-scout-0.5b-q4_k_m.gguf"),
                         models_dir.join("mink-s-reflex-0.5b-iq3_xxs.gguf"),
                         models_dir.join("mink-s-reflex-0.5b-iq3_s.gguf"),
                     ],
