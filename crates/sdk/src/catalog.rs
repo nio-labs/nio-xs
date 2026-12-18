@@ -213,7 +213,17 @@ pub fn build_catalog(models_dir: &Path) -> Vec<CatalogEntry> {
     entries
         .into_iter()
         .map(
-            |(id, name, family, approx_size_mb, recommended_ram_mb, web_ok, mob_ok, desc, prefixes)| {
+            |(
+                id,
+                name,
+                family,
+                approx_size_mb,
+                recommended_ram_mb,
+                web_ok,
+                mob_ok,
+                desc,
+                prefixes,
+            )| {
                 let installed = if id == "mink_loras" {
                     let dir = models_dir.join("mink_loras");
                     dir.is_dir()

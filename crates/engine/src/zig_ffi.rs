@@ -208,7 +208,13 @@ mod tests {
                 &mut z5_1,
             );
         }
-        assert!((z5_0 - ref5_0).abs() < 0.05, "Q5_K[0]: zig={z5_0} ref={ref5_0}");
-        assert!((z5_1 - ref5_1).abs() < 0.05, "Q5_K[1]: zig={z5_1} ref={ref5_1}");
+        assert!(
+            (z5_0 - ref5_0).abs() < 0.05,
+            "Q5_K[0]: zig={z5_0} ref={ref5_0}"
+        );
+        assert!(
+            (z5_1 - ref5_1).abs() < 0.05,
+            "Q5_K[1]: zig={z5_1} ref={ref5_1}"
+        );
     }
 }

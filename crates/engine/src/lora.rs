@@ -1762,8 +1762,7 @@ pub fn convert_safetensors_to_gguf(head_dir: &Path, out_path: &Path) -> Result<u
     {
         let mut out = std::io::BufWriter::with_capacity(
             256 * 1024,
-            File::create(&tmp_path)
-                .with_context(|| format!("creating {}", tmp_path.display()))?,
+            File::create(&tmp_path).with_context(|| format!("creating {}", tmp_path.display()))?,
         );
         out.write_all(&hdr)?;
         let zeros = [0u8; 32];
@@ -1791,10 +1790,9 @@ pub fn ensure_gguf_adapter_file(head_dir: &Path) -> Option<PathBuf> {
     let gguf_file = head_dir.join("adapter_model.gguf");
     let cfg_file = head_dir.join("adapter_config.json");
 
-    if let (Ok(gguf_meta), Ok(st_meta)) = (
-        std::fs::metadata(&gguf_file),
-        std::fs::metadata(&st_file),
-    ) {
+    if let (Ok(gguf_meta), Ok(st_meta)) =
+        (std::fs::metadata(&gguf_file), std::fs::metadata(&st_file))
+    {
         if gguf_meta.len() > 256 {
             let fresh_vs_st = match (gguf_meta.modified(), st_meta.modified()) {
                 (Ok(gm), Ok(sm)) => gm >= sm,
@@ -2179,10 +2177,8 @@ mod tests {
     #[test]
     fn test_native_safetensors_to_gguf_conversion() {
         use safetensors::tensor::{Dtype, TensorView};
-        let tmp_dir = std::env::temp_dir().join(format!(
-            "nioxs_gguf_lora_test_{}",
-            std::process::id()
-        ));
+        let tmp_dir =
+            std::env::temp_dir().join(format!("nioxs_gguf_lora_test_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp_dir);
         std::fs::create_dir_all(&tmp_dir).unwrap();
 
@@ -2210,7 +2206,8 @@ mod tests {
         let serialized = safetensors::serialize(views, None).unwrap();
         std::fs::write(tmp_dir.join("adapter_model.safetensors"), &serialized).unwrap();
 
-        let gguf_path = ensure_gguf_adapter_file(&tmp_dir).expect("must produce adapter_model.gguf");
+        let gguf_path =
+            ensure_gguf_adapter_file(&tmp_dir).expect("must produce adapter_model.gguf");
         let raw = std::fs::read(&gguf_path).unwrap();
         assert_eq!(&raw[0..4], b"GGUF");
         assert_eq!(u32::from_le_bytes(raw[4..8].try_into().unwrap()), 3);

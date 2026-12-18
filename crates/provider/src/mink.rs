@@ -67,7 +67,6 @@ pub fn extract_python_code_body(resp: &str) -> &str {
     after_think
 }
 
-
 fn strip_html_tags(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut in_tag = false;
@@ -375,31 +374,113 @@ pub fn infer_mink_domain<'a>(
     let p = prompt.to_ascii_lowercase();
     let rules: &[(&str, &[&str])] = &[
         // Wave 5 & 6 specific tool/framework cues first
-        ("docker-containers", &["dockerfile", "docker compose", "docker-compose", "multi-stage"]),
-        ("k8s-orchestration", &["kubernetes", "k8s", "kubectl", "helm"]),
-        ("cicd-actions", &["github actions", "ci/cd", "workflow yaml"]),
+        (
+            "docker-containers",
+            &[
+                "dockerfile",
+                "docker compose",
+                "docker-compose",
+                "multi-stage",
+            ],
+        ),
+        (
+            "k8s-orchestration",
+            &["kubernetes", "k8s", "kubectl", "helm"],
+        ),
+        (
+            "cicd-actions",
+            &["github actions", "ci/cd", "workflow yaml"],
+        ),
         ("iac-terraform", &["terraform", "tfvars", "iac "]),
-        ("observability", &["prometheus", "opentelemetry", "otel", "grafana"]),
-        ("sec-audit", &["owasp", "sql injection", "sqli", "xss", "hardening"]),
-        ("auth-crypto", &["jwt", "oauth2", "oauth", "rbac", "bcrypt", "argon2"]),
-        ("frontend-react", &["react", "next.js", "nextjs", "usestate", "useeffect"]),
-        ("ui-css-a11y", &["tailwind", "aria-label", "accessibility", "a11y", "focus ring"]),
-        ("mobile-cross", &["flutter", "react native", "swiftui", "android"]),
+        (
+            "observability",
+            &["prometheus", "opentelemetry", "otel", "grafana"],
+        ),
+        (
+            "sec-audit",
+            &["owasp", "sql injection", "sqli", "xss", "hardening"],
+        ),
+        (
+            "auth-crypto",
+            &["jwt", "oauth2", "oauth", "rbac", "bcrypt", "argon2"],
+        ),
+        (
+            "frontend-react",
+            &["react", "next.js", "nextjs", "usestate", "useeffect"],
+        ),
+        (
+            "ui-css-a11y",
+            &[
+                "tailwind",
+                "aria-label",
+                "accessibility",
+                "a11y",
+                "focus ring",
+            ],
+        ),
+        (
+            "mobile-cross",
+            &["flutter", "react native", "swiftui", "android"],
+        ),
         ("wasm-edge", &["webassembly", "wasm", "cloudflare worker"]),
         ("e2e-browser", &["playwright", "e2e test", "end-to-end"]),
-        ("unit-testing", &["pytest", "cargo test", "jest", "unit test", "mock"]),
-        ("perf-bench", &["benchmark", "load test", "latency budget", "profiling"]),
-        ("cli-tooling", &["argparse", "clap", "cli script", "exit code", "tui"]),
+        (
+            "unit-testing",
+            &["pytest", "cargo test", "jest", "unit test", "mock"],
+        ),
+        (
+            "perf-bench",
+            &["benchmark", "load test", "latency budget", "profiling"],
+        ),
+        (
+            "cli-tooling",
+            &["argparse", "clap", "cli script", "exit code", "tui"],
+        ),
         // Wave 3 & 4
-        ("system-arch", &["microservices", "distributed system", "architecture"]),
-        ("api-design", &["graphql", "grpc", "openapi", "rest api", "pagination"]),
-        ("concurrency-async", &["goroutine", "asyncio", "mutex", "deadlock", "race condition"]),
-        ("systems-lowlevel", &["simd", "syscall", "memory layout", "mmap"]),
-        ("networking-http", &["reverse proxy", "websocket", "tcp", "udp", "tls", "dns"]),
-        ("debugging-rca", &["stack trace", "root cause", "segfault", "bug triage"]),
-        ("algo-complexity", &["big-o", "dynamic programming", "dijkstra", "time complexity"]),
+        (
+            "system-arch",
+            &["microservices", "distributed system", "architecture"],
+        ),
+        (
+            "api-design",
+            &["graphql", "grpc", "openapi", "rest api", "pagination"],
+        ),
+        (
+            "concurrency-async",
+            &[
+                "goroutine",
+                "asyncio",
+                "mutex",
+                "deadlock",
+                "race condition",
+            ],
+        ),
+        (
+            "systems-lowlevel",
+            &["simd", "syscall", "memory layout", "mmap"],
+        ),
+        (
+            "networking-http",
+            &["reverse proxy", "websocket", "tcp", "udp", "tls", "dns"],
+        ),
+        (
+            "debugging-rca",
+            &["stack trace", "root cause", "segfault", "bug triage"],
+        ),
+        (
+            "algo-complexity",
+            &[
+                "big-o",
+                "dynamic programming",
+                "dijkstra",
+                "time complexity",
+            ],
+        ),
         ("code-review", &["code review", "refactor"]),
-        ("db-schema", &["normalization", "migration", "query plan", "foreign key"]),
+        (
+            "db-schema",
+            &["normalization", "migration", "query plan", "foreign key"],
+        ),
         ("nosql-cache", &["redis", "mongodb", "dynamodb", "caching"]),
         ("data-json-etl", &["parquet", "etl", "jq ", "csv transform"]),
         ("ml-pytorch", &["pytorch", "torch.nn", "lora", "dataloader"]),
@@ -408,11 +489,23 @@ pub fn infer_mink_domain<'a>(
         ("streaming-queue", &["kafka", "rabbitmq", "pub/sub"]),
         ("search-fts", &["bm25", "full-text search", "vector index"]),
         // Wave 1A, 1B & 2
-        ("go-concurrency", &["golang", "go function", " in go", "go channel"]),
-        ("sql-postgres", &["postgresql", "postgres", "sql query", "select ", "join "]),
+        (
+            "go-concurrency",
+            &["golang", "go function", " in go", "go channel"],
+        ),
+        (
+            "sql-postgres",
+            &["postgresql", "postgres", "sql query", "select ", "join "],
+        ),
         ("rust-cargo", &["rust", "cargo", "tokio", "borrow checker"]),
-        ("python-async", &["python", "fastapi", "asyncio", "aiohttp", "pydantic"]),
-        ("typescript-node", &["typescript", "node.js", "nodejs", "interface "]),
+        (
+            "python-async",
+            &["python", "fastapi", "asyncio", "aiohttp", "pydantic"],
+        ),
+        (
+            "typescript-node",
+            &["typescript", "node.js", "nodejs", "interface "],
+        ),
         ("cpp-c", &["c++", "cpp", "std::", "cmake"]),
         ("java-kotlin", &["java ", "kotlin", "spring boot"]),
         ("csharp-dotnet", &["c#", "csharp", ".net", "dotnet"]),
@@ -422,19 +515,37 @@ pub fn infer_mink_domain<'a>(
         ("ruby-rails", &["ruby", "rails"]),
         ("dart-flutter", &["dart"]),
         ("scala-jvm", &["scala", "akka"]),
-        ("r-stats", &["ggplot", "r language", "anova", "dataframe in r"]),
+        (
+            "r-stats",
+            &["ggplot", "r language", "anova", "dataframe in r"],
+        ),
         ("lua-scripting", &["lua", "neovim"]),
         ("html-css", &["html", "css", "flexbox"]),
         ("haskell-fp", &["haskell", "monad", "ghci"]),
         ("elixir-otp", &["elixir", "genserver", "phoenix"]),
         ("perl-regex", &["perl"]),
-        ("git-workflow", &["git ", "rebase", "squash", "cherry-pick", "bisect"]),
-        ("regex-text", &["regex", "regular expression", "sed ", "awk "]),
+        (
+            "git-workflow",
+            &["git ", "rebase", "squash", "cherry-pick", "bisect"],
+        ),
+        (
+            "regex-text",
+            &["regex", "regular expression", "sed ", "awk "],
+        ),
         ("docs-summary", &["summarize", "readme", "changelog"]),
-        ("math-logic", &["prove ", "discrete math", "algebra", "equation"]),
+        (
+            "math-logic",
+            &["prove ", "discrete math", "algebra", "equation"],
+        ),
         ("writing-edit", &["grammar", "rewrite", "polite email"]),
-        ("brainstorm-plan", &["pros and cons", "pros/cons", "checklist", "brainstorm"]),
-        ("explain-concepts", &["explain ", "in simple terms", "what is "]),
+        (
+            "brainstorm-plan",
+            &["pros and cons", "pros/cons", "checklist", "brainstorm"],
+        ),
+        (
+            "explain-concepts",
+            &["explain ", "in simple terms", "what is "],
+        ),
     ];
     for (slug, cues) in rules {
         if cues.iter().any(|c| p.contains(c)) {
@@ -551,19 +662,66 @@ const WAVE6_DOMAINS: &[&str] = &[
 ];
 
 /// Returns `(release_tag, dest_subdir, prefix, domains)` packs for a Mink tier.
-pub fn mink_lora_packs(tier: &str) -> &'static [(&'static str, &'static str, &'static str, &'static [&'static str])] {
+pub fn mink_lora_packs(
+    tier: &str,
+) -> &'static [(
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static [&'static str],
+)] {
     match tier {
         "mink-xs" => &[
-            ("v0.6.5", "mink_xs_loras", "tiny-builder-135m", WAVE1A_DOMAINS),
-            ("v0.9.5", "mink_xs_loras", "tiny-builder-135m", WAVE1B_DOMAINS),
-            ("v0.9.4", "mink_xs_loras", "mink-xs-builder-135m", WAVE2_DOMAINS),
-            ("v0.9.6", "mink_xs_loras", "mink-xs-builder-135m", WAVE3_DOMAINS),
-            ("v0.9.7", "mink_xs_loras", "mink-xs-builder-135m", WAVE4_DOMAINS),
-            ("v0.9.8", "mink_xs_loras", "mink-xs-builder-135m", WAVE5_DOMAINS),
-            ("v0.9.9", "mink_xs_loras", "mink-xs-builder-135m", WAVE6_DOMAINS),
+            (
+                "v0.6.5",
+                "mink_xs_loras",
+                "tiny-builder-135m",
+                WAVE1A_DOMAINS,
+            ),
+            (
+                "v0.9.5",
+                "mink_xs_loras",
+                "tiny-builder-135m",
+                WAVE1B_DOMAINS,
+            ),
+            (
+                "v0.9.4",
+                "mink_xs_loras",
+                "mink-xs-builder-135m",
+                WAVE2_DOMAINS,
+            ),
+            (
+                "v0.9.6",
+                "mink_xs_loras",
+                "mink-xs-builder-135m",
+                WAVE3_DOMAINS,
+            ),
+            (
+                "v0.9.7",
+                "mink_xs_loras",
+                "mink-xs-builder-135m",
+                WAVE4_DOMAINS,
+            ),
+            (
+                "v0.9.8",
+                "mink_xs_loras",
+                "mink-xs-builder-135m",
+                WAVE5_DOMAINS,
+            ),
+            (
+                "v0.9.9",
+                "mink_xs_loras",
+                "mink-xs-builder-135m",
+                WAVE6_DOMAINS,
+            ),
         ],
         "mink" => &[
-            ("v0.9.10", "mink_loras", "mink-builder-1.5b", WAVE1_ALL_DOMAINS),
+            (
+                "v0.9.10",
+                "mink_loras",
+                "mink-builder-1.5b",
+                WAVE1_ALL_DOMAINS,
+            ),
             ("v0.9.11", "mink_loras", "mink-builder-1.5b", WAVE2_DOMAINS),
             ("v0.9.12", "mink_loras", "mink-builder-1.5b", WAVE3_DOMAINS),
             ("v0.9.13", "mink_loras", "mink-builder-1.5b", WAVE4_DOMAINS),

@@ -717,7 +717,9 @@ fn rhino_entry(
         size_bytes,
         tokenizer: Some(ModelTokenizerArtifact {
             filename: "rhino-tokenizer.json".into(),
-            download_url: "https://huggingface.co/monynith/nio-xs-models/resolve/main/rhino-tokenizer.json".into(),
+            download_url:
+                "https://huggingface.co/monynith/nio-xs-models/resolve/main/rhino-tokenizer.json"
+                    .into(),
             sha256: "9417dfa2470f086897a0fa5acf4c11e1b05646717bdd7f9d4dc119332c65d421".into(),
             size_bytes: 11_422_919,
         }),
@@ -978,7 +980,9 @@ pub fn ensure_fleet_ready(fleet_name: &str, prefixes: &[&str], extra_dir: Option
     if fail_count == 0 {
         println!("\r\x1b[2K[NioXS] ✔ {fleet_name} ready ({ok_count} pods verified).");
     } else {
-        println!("\r\x1b[2K[NioXS] ⚠ {fleet_name}: {ok_count}/{total} pods ready, {fail_count} failed.");
+        println!(
+            "\r\x1b[2K[NioXS] ⚠ {fleet_name}: {ok_count}/{total} pods ready, {fail_count} failed."
+        );
     }
 }
 

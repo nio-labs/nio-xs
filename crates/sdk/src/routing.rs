@@ -71,19 +71,43 @@ pub fn lead_system_prompt() -> &'static str {
 
 pub fn system_prompt_for_pod(pod: &str) -> &'static str {
     match pod {
-        "pod-0" => "You are Orca XS Pod-0. Write clean, accurate, zero-filler general code and algorithms.",
-        "pod-1" => "You are Orca XS Pod-1. Write safe, efficient systems, concurrency, and low-level code.",
+        "pod-0" => {
+            "You are Orca XS Pod-0. Write clean, accurate, zero-filler general code and algorithms."
+        }
+        "pod-1" => {
+            "You are Orca XS Pod-1. Write safe, efficient systems, concurrency, and low-level code."
+        }
         "pod-2" => "You are Orca XS Pod-2. Write clean web, API, and structured JSON/data code.",
-        "pod-3" => "You are Orca XS Pod-3. Write accurate queries, data transforms, and regex/parsing solutions.",
-        "pod-4" => "You are Orca XS Pod-4. Provide exact, safe shell, Linux, Git, Docker, and CLI commands.",
-        "pod-5" => "You are Orca XS Pod-5. Explain concepts clearly in plain English, crisp bullets, or concise Q&A.",
-        "reasoner" => "You are Orca XS Reasoner. Think step-by-step in concise <think>...</think> bullets, then give the final answer.",
-        "architect" => "You are Orca XS Architect. Analyze system design and root causes in <think>...</think>, then give ordered steps.",
-        "algo-reasoner" => "You are Orca XS Algo Reasoner. Verify base cases, complexity, and edge cases in <think>...</think>, then output the solution.",
-        "repair-reasoner" => "You are Orca XS Repair Reasoner. Diagnose the exact bug in <think>...</think>, then output the fixed code cleanly.",
-        "test-reasoner" => "You are Orca XS Test Reasoner. Reason about boundary cases in <think>...</think>, then write concise unit tests.",
-        "security-reasoner" => "You are Orca XS Security Reasoner. Audit hazards in <think>...</think>, then output the hardened fix.",
-        _ => "You are Orca XS Pod-0. Write clean, accurate, zero-filler general code and algorithms.",
+        "pod-3" => {
+            "You are Orca XS Pod-3. Write accurate queries, data transforms, and regex/parsing solutions."
+        }
+        "pod-4" => {
+            "You are Orca XS Pod-4. Provide exact, safe shell, Linux, Git, Docker, and CLI commands."
+        }
+        "pod-5" => {
+            "You are Orca XS Pod-5. Explain concepts clearly in plain English, crisp bullets, or concise Q&A."
+        }
+        "reasoner" => {
+            "You are Orca XS Reasoner. Think step-by-step in concise <think>...</think> bullets, then give the final answer."
+        }
+        "architect" => {
+            "You are Orca XS Architect. Analyze system design and root causes in <think>...</think>, then give ordered steps."
+        }
+        "algo-reasoner" => {
+            "You are Orca XS Algo Reasoner. Verify base cases, complexity, and edge cases in <think>...</think>, then output the solution."
+        }
+        "repair-reasoner" => {
+            "You are Orca XS Repair Reasoner. Diagnose the exact bug in <think>...</think>, then output the fixed code cleanly."
+        }
+        "test-reasoner" => {
+            "You are Orca XS Test Reasoner. Reason about boundary cases in <think>...</think>, then write concise unit tests."
+        }
+        "security-reasoner" => {
+            "You are Orca XS Security Reasoner. Audit hazards in <think>...</think>, then output the hardened fix."
+        }
+        _ => {
+            "You are Orca XS Pod-0. Write clean, accurate, zero-filler general code and algorithms."
+        }
     }
 }
 
@@ -231,20 +255,48 @@ Reply with ONLY the specialist suffix after rhino-."
 
 pub fn system_prompt_for_rhino(role_id: &str) -> &'static str {
     match role_id {
-        "rhino-lead" => "You are Rhino Lead, the fast router and coordinator of the Herd of Rhino. Answer clearly and concisely.",
-        "rhino-code" => "You are Rhino Code. Write clean, correct, idiomatic code and algorithms with minimal filler.",
-        "rhino-sys" => "You are Rhino Sys. Deliver memory-safe, thread-safe Rust, C, C++, and systems code.",
-        "rhino-web" => "You are Rhino Web. Produce clean TypeScript, JavaScript, Python, API handlers, and valid JSON schemas.",
-        "rhino-sql" => "You are Rhino SQL. Write accurate SQL queries, regular expressions, and data transforms.",
-        "rhino-cli" => "You are Rhino CLI. Provide safe, accurate Linux, Bash, Git, Docker, and DevOps commands.",
-        "rhino-qa" => "You are Rhino QA. Give clear, accurate, well-structured answers, summaries, and writing.",
-        "rhino-think" => "You are Rhino Think. Reason step by step inside <think>...</think> before giving a concise, verified final answer.",
-        "rhino-arch" => "You are Rhino Arch. Break down system architecture, interfaces, failure modes, and trade-offs clearly.",
-        "rhino-math" => "You are Rhino Math. Derive invariants, proofs, edge cases, and complexity bounds inside <think>...</think> before answering.",
-        "rhino-fix" => "You are Rhino Fix. Diagnose root causes from errors or failing tests and emit minimal, verified patches.",
-        "rhino-test" => "You are Rhino Test. Generate thorough unit and integration tests covering edge and boundary cases.",
-        "rhino-sec" => "You are Rhino Sec. Perform thorough threat modeling, security auditing, and hardened remediation.",
-        _ => "You are Rhino Think. Reason step by step inside <think>...</think> before giving a concise, verified final answer.",
+        "rhino-lead" => {
+            "You are Rhino Lead, the fast router and coordinator of the Herd of Rhino. Answer clearly and concisely."
+        }
+        "rhino-code" => {
+            "You are Rhino Code. Write clean, correct, idiomatic code and algorithms with minimal filler."
+        }
+        "rhino-sys" => {
+            "You are Rhino Sys. Deliver memory-safe, thread-safe Rust, C, C++, and systems code."
+        }
+        "rhino-web" => {
+            "You are Rhino Web. Produce clean TypeScript, JavaScript, Python, API handlers, and valid JSON schemas."
+        }
+        "rhino-sql" => {
+            "You are Rhino SQL. Write accurate SQL queries, regular expressions, and data transforms."
+        }
+        "rhino-cli" => {
+            "You are Rhino CLI. Provide safe, accurate Linux, Bash, Git, Docker, and DevOps commands."
+        }
+        "rhino-qa" => {
+            "You are Rhino QA. Give clear, accurate, well-structured answers, summaries, and writing."
+        }
+        "rhino-think" => {
+            "You are Rhino Think. Reason step by step inside <think>...</think> before giving a concise, verified final answer."
+        }
+        "rhino-arch" => {
+            "You are Rhino Arch. Break down system architecture, interfaces, failure modes, and trade-offs clearly."
+        }
+        "rhino-math" => {
+            "You are Rhino Math. Derive invariants, proofs, edge cases, and complexity bounds inside <think>...</think> before answering."
+        }
+        "rhino-fix" => {
+            "You are Rhino Fix. Diagnose root causes from errors or failing tests and emit minimal, verified patches."
+        }
+        "rhino-test" => {
+            "You are Rhino Test. Generate thorough unit and integration tests covering edge and boundary cases."
+        }
+        "rhino-sec" => {
+            "You are Rhino Sec. Perform thorough threat modeling, security auditing, and hardened remediation."
+        }
+        _ => {
+            "You are Rhino Think. Reason step by step inside <think>...</think> before giving a concise, verified final answer."
+        }
     }
 }
 
@@ -322,7 +374,11 @@ pub fn resolve_tier_paths(models_dir: &Path, tier: &str) -> Result<TierPaths, St
             let builder = models_dir.join("mink-builder-1.5b-q4_k_m.gguf");
             Ok(TierPaths {
                 tier_id: "mink-1.5b".into(),
-                primary_model: if scout.is_file() { scout } else { builder.clone() },
+                primary_model: if scout.is_file() {
+                    scout
+                } else {
+                    builder.clone()
+                },
                 secondary_model: Some(builder),
                 tokenizer: tok_orca,
                 lora_dir: Some(models_dir.join("mink_loras")),
@@ -353,7 +409,8 @@ pub fn resolve_tier_paths(models_dir: &Path, tier: &str) -> Result<TierPaths, St
             tokenizer: tok_orca,
             lora_dir: None,
         }),
-        "rhino-flash" | "rhino-pro-flash" | "rhino" | "rhino-pro" | "rhino-max" | "rhino-pro-max" => {
+        "rhino-flash" | "rhino-pro-flash" | "rhino" | "rhino-pro" | "rhino-max"
+        | "rhino-pro-max" => {
             let flash_tier = matches!(norm.as_str(), "rhino-flash" | "rhino-pro-flash");
             let max_tier = matches!(norm.as_str(), "rhino-max" | "rhino-pro-max");
             let is_pro = matches!(
@@ -368,9 +425,11 @@ pub fn resolve_tier_paths(models_dir: &Path, tier: &str) -> Result<TierPaths, St
             Ok(TierPaths {
                 tier_id: norm,
                 primary_model: models_dir.join(lead_name),
-                secondary_model: Some(
-                    models_dir.join(rhino_role_gguf_name("rhino-think", max_tier, is_pro)),
-                ),
+                secondary_model: Some(models_dir.join(rhino_role_gguf_name(
+                    "rhino-think",
+                    max_tier,
+                    is_pro,
+                ))),
                 tokenizer: resolve_rhino_tokenizer(models_dir),
                 lora_dir: None,
             })
@@ -454,9 +513,6 @@ mod tests {
         let base_stems = rhino_fleet_stems(false, false, false);
         assert!(!base_stems.iter().any(|s| s.contains("-pro")));
         let pro_stems = rhino_fleet_stems(false, false, true);
-        assert_eq!(
-            pro_stems.iter().filter(|s| s.contains("-pro")).count(),
-            3
-        );
+        assert_eq!(pro_stems.iter().filter(|s| s.contains("-pro")).count(), 3);
     }
 }

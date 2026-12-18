@@ -3081,8 +3081,10 @@ impl GemvTask {
                                 nb,
                             );
                             for t in 0..batch_len {
-                                let ys =
-                                    std::slice::from_raw_parts(x_q8_k_ptrs[t] as *const BlockQ8K, nb);
+                                let ys = std::slice::from_raw_parts(
+                                    x_q8_k_ptrs[t] as *const BlockQ8K,
+                                    nb,
+                                );
                                 *(out_ptrs[t] as *mut f32).add(r) =
                                     BlockQ4K::vec_dot(n_cols, xs, ys).unwrap_or(0.0);
                             }
@@ -3097,8 +3099,10 @@ impl GemvTask {
                                 nb,
                             );
                             for t in 0..batch_len {
-                                let ys =
-                                    std::slice::from_raw_parts(x_q8_k_ptrs[t] as *const BlockQ8K, nb);
+                                let ys = std::slice::from_raw_parts(
+                                    x_q8_k_ptrs[t] as *const BlockQ8K,
+                                    nb,
+                                );
                                 *(out_ptrs[t] as *mut f32).add(r) =
                                     BlockQ5K::vec_dot(n_cols, xs, ys).unwrap_or(0.0);
                             }
@@ -3113,8 +3117,10 @@ impl GemvTask {
                                 nb,
                             );
                             for t in 0..batch_len {
-                                let ys =
-                                    std::slice::from_raw_parts(x_q8_k_ptrs[t] as *const BlockQ8K, nb);
+                                let ys = std::slice::from_raw_parts(
+                                    x_q8_k_ptrs[t] as *const BlockQ8K,
+                                    nb,
+                                );
                                 *(out_ptrs[t] as *mut f32).add(r) =
                                     BlockQ6K::vec_dot(n_cols, xs, ys).unwrap_or(0.0);
                             }
@@ -3189,10 +3195,8 @@ impl GemvTask {
                 let has_avx2 = is_x86_feature_detected!("avx2")
                     && is_x86_feature_detected!("fma")
                     && is_x86_feature_detected!("f16c");
-                let ys_q8k = std::slice::from_raw_parts(
-                    x_q8_k_ptr as *const crate::quants::BlockQ8_K,
-                    nb,
-                );
+                let ys_q8k =
+                    std::slice::from_raw_parts(x_q8_k_ptr as *const crate::quants::BlockQ8_K, nb);
                 let block_type_bytes = bytes_per_token / nb;
 
                 let mut best_score = f32::NEG_INFINITY;
@@ -3262,8 +3266,7 @@ impl GemvTask {
                                 let r_bytes = std::slice::from_raw_parts(row_ptr, bytes_per_token);
                                 crate::quants::vec_dot_q6_k_q8_k_avx2(r_bytes, ys_q8k)
                             } else {
-                                let xs =
-                                    std::slice::from_raw_parts(row_ptr as *const BlockQ6K, nb);
+                                let xs = std::slice::from_raw_parts(row_ptr as *const BlockQ6K, nb);
                                 BlockQ6K::vec_dot(n_cols, xs, ys).unwrap_or(f32::NEG_INFINITY)
                             }
                         }
@@ -3273,7 +3276,8 @@ impl GemvTask {
                         }
                     };
                     if val > best_score {
-                        let score = crate::decoding::repetition_score(val, tok_id, recent_slice, pen);
+                        let score =
+                            crate::decoding::repetition_score(val, tok_id, recent_slice, pen);
                         if score > best_score {
                             best_score = score;
                             best_tok = tok_id;

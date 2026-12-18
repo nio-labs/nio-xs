@@ -2158,22 +2158,32 @@ pub unsafe fn vec_dot_q4_k_q8_k_2rows_avx2(
             let q8_hi = _mm256_loadu_si256(q8_ptr.add(j * 64 + 32) as *const __m256i);
 
             let qb0 = _mm256_loadu_si256(b0.add(16 + j * 32) as *const __m256i);
-            let p0_lo = _mm256_madd_epi16(_mm256_maddubs_epi16(_mm256_and_si256(qb0, m4), q8_lo), ones16);
+            let p0_lo = _mm256_madd_epi16(
+                _mm256_maddubs_epi16(_mm256_and_si256(qb0, m4), q8_lo),
+                ones16,
+            );
             let p0_hi = _mm256_madd_epi16(
                 _mm256_maddubs_epi16(_mm256_and_si256(_mm256_srli_epi16(qb0, 4), m4), q8_hi),
                 ones16,
             );
-            sum_pos0 = _mm256_add_epi32(sum_pos0, _mm256_mullo_epi32(p0_lo, _mm256_set1_epi32(sc00)));
-            sum_pos0 = _mm256_add_epi32(sum_pos0, _mm256_mullo_epi32(p0_hi, _mm256_set1_epi32(sc01)));
+            sum_pos0 =
+                _mm256_add_epi32(sum_pos0, _mm256_mullo_epi32(p0_lo, _mm256_set1_epi32(sc00)));
+            sum_pos0 =
+                _mm256_add_epi32(sum_pos0, _mm256_mullo_epi32(p0_hi, _mm256_set1_epi32(sc01)));
 
             let qb1 = _mm256_loadu_si256(b1.add(16 + j * 32) as *const __m256i);
-            let p1_lo = _mm256_madd_epi16(_mm256_maddubs_epi16(_mm256_and_si256(qb1, m4), q8_lo), ones16);
+            let p1_lo = _mm256_madd_epi16(
+                _mm256_maddubs_epi16(_mm256_and_si256(qb1, m4), q8_lo),
+                ones16,
+            );
             let p1_hi = _mm256_madd_epi16(
                 _mm256_maddubs_epi16(_mm256_and_si256(_mm256_srli_epi16(qb1, 4), m4), q8_hi),
                 ones16,
             );
-            sum_pos1 = _mm256_add_epi32(sum_pos1, _mm256_mullo_epi32(p1_lo, _mm256_set1_epi32(sc10)));
-            sum_pos1 = _mm256_add_epi32(sum_pos1, _mm256_mullo_epi32(p1_hi, _mm256_set1_epi32(sc11)));
+            sum_pos1 =
+                _mm256_add_epi32(sum_pos1, _mm256_mullo_epi32(p1_lo, _mm256_set1_epi32(sc10)));
+            sum_pos1 =
+                _mm256_add_epi32(sum_pos1, _mm256_mullo_epi32(p1_hi, _mm256_set1_epi32(sc11)));
         }
 
         let s0 = _mm_add_epi32(
@@ -2403,16 +2413,40 @@ pub unsafe fn vec_dot_q6_k_q8_k_2rows_avx2(
             let sc1_h = b1.add(192 + h * 8) as *const i8;
 
             let qs0 = [
-                _mm256_or_si256(_mm256_and_si256(ql0_0, m4), _mm256_and_si256(_mm256_slli_epi16(qh0, 4), m2)),
-                _mm256_or_si256(_mm256_and_si256(ql0_1, m4), _mm256_and_si256(_mm256_slli_epi16(qh0, 2), m2)),
-                _mm256_or_si256(_mm256_and_si256(_mm256_srli_epi16(ql0_0, 4), m4), _mm256_and_si256(qh0, m2)),
-                _mm256_or_si256(_mm256_and_si256(_mm256_srli_epi16(ql0_1, 4), m4), _mm256_and_si256(_mm256_srli_epi16(qh0, 2), m2)),
+                _mm256_or_si256(
+                    _mm256_and_si256(ql0_0, m4),
+                    _mm256_and_si256(_mm256_slli_epi16(qh0, 4), m2),
+                ),
+                _mm256_or_si256(
+                    _mm256_and_si256(ql0_1, m4),
+                    _mm256_and_si256(_mm256_slli_epi16(qh0, 2), m2),
+                ),
+                _mm256_or_si256(
+                    _mm256_and_si256(_mm256_srli_epi16(ql0_0, 4), m4),
+                    _mm256_and_si256(qh0, m2),
+                ),
+                _mm256_or_si256(
+                    _mm256_and_si256(_mm256_srli_epi16(ql0_1, 4), m4),
+                    _mm256_and_si256(_mm256_srli_epi16(qh0, 2), m2),
+                ),
             ];
             let qs1 = [
-                _mm256_or_si256(_mm256_and_si256(ql1_0, m4), _mm256_and_si256(_mm256_slli_epi16(qh1, 4), m2)),
-                _mm256_or_si256(_mm256_and_si256(ql1_1, m4), _mm256_and_si256(_mm256_slli_epi16(qh1, 2), m2)),
-                _mm256_or_si256(_mm256_and_si256(_mm256_srli_epi16(ql1_0, 4), m4), _mm256_and_si256(qh1, m2)),
-                _mm256_or_si256(_mm256_and_si256(_mm256_srli_epi16(ql1_1, 4), m4), _mm256_and_si256(_mm256_srli_epi16(qh1, 2), m2)),
+                _mm256_or_si256(
+                    _mm256_and_si256(ql1_0, m4),
+                    _mm256_and_si256(_mm256_slli_epi16(qh1, 4), m2),
+                ),
+                _mm256_or_si256(
+                    _mm256_and_si256(ql1_1, m4),
+                    _mm256_and_si256(_mm256_slli_epi16(qh1, 2), m2),
+                ),
+                _mm256_or_si256(
+                    _mm256_and_si256(_mm256_srli_epi16(ql1_0, 4), m4),
+                    _mm256_and_si256(qh1, m2),
+                ),
+                _mm256_or_si256(
+                    _mm256_and_si256(_mm256_srli_epi16(ql1_1, 4), m4),
+                    _mm256_and_si256(_mm256_srli_epi16(qh1, 2), m2),
+                ),
             ];
 
             for g in 0..4 {
@@ -2421,22 +2455,36 @@ pub unsafe fn vec_dot_q6_k_q8_k_2rows_avx2(
                 let s00 = *sc0_h.add(g * 2) as i32;
                 let s01 = *sc0_h.add(g * 2 + 1) as i32;
                 sum_sub0 += s00 * (bs_h[g * 2] as i32) + s01 * (bs_h[g * 2 + 1] as i32);
-                let sc0_16 = _mm256_set_m128i(_mm_set1_epi16(s01 as i16), _mm_set1_epi16(s00 as i16));
-                sum_pos0 = _mm256_add_epi32(sum_pos0, _mm256_madd_epi16(_mm256_maddubs_epi16(qs0[g], q8_g), sc0_16));
+                let sc0_16 =
+                    _mm256_set_m128i(_mm_set1_epi16(s01 as i16), _mm_set1_epi16(s00 as i16));
+                sum_pos0 = _mm256_add_epi32(
+                    sum_pos0,
+                    _mm256_madd_epi16(_mm256_maddubs_epi16(qs0[g], q8_g), sc0_16),
+                );
 
                 let s10 = *sc1_h.add(g * 2) as i32;
                 let s11 = *sc1_h.add(g * 2 + 1) as i32;
                 sum_sub1 += s10 * (bs_h[g * 2] as i32) + s11 * (bs_h[g * 2 + 1] as i32);
-                let sc1_16 = _mm256_set_m128i(_mm_set1_epi16(s11 as i16), _mm_set1_epi16(s10 as i16));
-                sum_pos1 = _mm256_add_epi32(sum_pos1, _mm256_madd_epi16(_mm256_maddubs_epi16(qs1[g], q8_g), sc1_16));
+                let sc1_16 =
+                    _mm256_set_m128i(_mm_set1_epi16(s11 as i16), _mm_set1_epi16(s10 as i16));
+                sum_pos1 = _mm256_add_epi32(
+                    sum_pos1,
+                    _mm256_madd_epi16(_mm256_maddubs_epi16(qs1[g], q8_g), sc1_16),
+                );
             }
         }
 
-        let s0 = _mm_add_epi32(_mm256_castsi256_si128(sum_pos0), _mm256_extracti128_si256(sum_pos0, 1));
+        let s0 = _mm_add_epi32(
+            _mm256_castsi256_si128(sum_pos0),
+            _mm256_extracti128_si256(sum_pos0, 1),
+        );
         let s0 = _mm_add_epi32(s0, _mm_srli_si128(s0, 8));
         let pos0 = _mm_cvtsi128_si32(_mm_add_epi32(s0, _mm_srli_si128(s0, 4)));
 
-        let s1 = _mm_add_epi32(_mm256_castsi256_si128(sum_pos1), _mm256_extracti128_si256(sum_pos1, 1));
+        let s1 = _mm_add_epi32(
+            _mm256_castsi256_si128(sum_pos1),
+            _mm256_extracti128_si256(sum_pos1, 1),
+        );
         let s1 = _mm_add_epi32(s1, _mm_srli_si128(s1, 8));
         let pos1 = _mm_cvtsi128_si32(_mm_add_epi32(s1, _mm_srli_si128(s1, 4)));
 

@@ -3156,14 +3156,12 @@ impl AstMicroEngine {
 
         // 2. Pass all tokens through layers, layer-by-layer (layer-outer)
         let window = self.rolling_window.max(1);
-        let batch_cap = if trace.is_none()
-            && n_tokens >= 4
-            && std::env::var_os("NIOXS_NO_BATCH").is_none()
-        {
-            n_tokens.min(16)
-        } else {
-            0
-        };
+        let batch_cap =
+            if trace.is_none() && n_tokens >= 4 && std::env::var_os("NIOXS_NO_BATCH").is_none() {
+                n_tokens.min(16)
+            } else {
+                0
+            };
         let mut batch_scratches: Vec<ScratchBuffers> = if batch_cap > 0 {
             let l0 = &self.layers[0];
             (0..batch_cap)
@@ -3625,7 +3623,10 @@ impl AstMicroEngine {
                                 }
                             } else {
                                 let xs = unsafe {
-                                    std::slice::from_raw_parts(slice.as_ptr() as *const BlockQ4K, nb)
+                                    std::slice::from_raw_parts(
+                                        slice.as_ptr() as *const BlockQ4K,
+                                        nb,
+                                    )
                                 };
                                 BlockQ4K::vec_dot(self._embedding_length, xs, ys)
                                     .unwrap_or(f32::NEG_INFINITY)
@@ -3638,7 +3639,10 @@ impl AstMicroEngine {
                                 }
                             } else {
                                 let xs = unsafe {
-                                    std::slice::from_raw_parts(slice.as_ptr() as *const BlockQ6K, nb)
+                                    std::slice::from_raw_parts(
+                                        slice.as_ptr() as *const BlockQ6K,
+                                        nb,
+                                    )
                                 };
                                 BlockQ6K::vec_dot(self._embedding_length, xs, ys)
                                     .unwrap_or(f32::NEG_INFINITY)

@@ -305,7 +305,11 @@ pub async fn run_rhino_cli(is_pro: bool, raw_args: Vec<String>) -> anyhow::Resul
         (false, true, _) => "Rhino Max fleet",
         (true, true, _) => "Rhino Pro Max fleet",
     };
-    fleet_prefixes.extend(rhino_fleet_stems(opts.flash_tier, opts.max_tier, opts.is_pro));
+    fleet_prefixes.extend(rhino_fleet_stems(
+        opts.flash_tier,
+        opts.max_tier,
+        opts.is_pro,
+    ));
     if let Some(ref explicit) = opts.explicit_role {
         let role = parse_rhino_route(explicit);
         let role_stem = rhino_role_gguf_name(role, opts.max_tier, opts.is_pro)
@@ -370,12 +374,18 @@ pub async fn run_rhino_cli(is_pro: bool, raw_args: Vec<String>) -> anyhow::Resul
         parsed
     };
 
-    let mut specialist_path =
-        models_dir.join(rhino_role_gguf_name(target_role, opts.max_tier, opts.is_pro));
+    let mut specialist_path = models_dir.join(rhino_role_gguf_name(
+        target_role,
+        opts.max_tier,
+        opts.is_pro,
+    ));
     let mut active_role = target_role;
     if !specialist_path.is_file() {
-        let fallback_path =
-            models_dir.join(rhino_role_gguf_name("rhino-think", opts.max_tier, opts.is_pro));
+        let fallback_path = models_dir.join(rhino_role_gguf_name(
+            "rhino-think",
+            opts.max_tier,
+            opts.is_pro,
+        ));
         if fallback_path.is_file() {
             specialist_path = fallback_path;
             active_role = "rhino-think";
@@ -499,8 +509,11 @@ pub async fn run_rhino_cli(is_pro: bool, raw_args: Vec<String>) -> anyhow::Resul
     let (lead_res, spec_res) = tokio::join!(lead_fut, spec_fut);
     let mut final_text = spec_res.or(lead_res)?;
 
-    let fix_path =
-        models_dir.join(rhino_role_gguf_name("rhino-fix", opts.max_tier, opts.is_pro));
+    let fix_path = models_dir.join(rhino_role_gguf_name(
+        "rhino-fix",
+        opts.max_tier,
+        opts.is_pro,
+    ));
     if fix_path.is_file() {
         if opts.verbose {
             eprintln!("\x1b[1;36m[Rhino --verify]\x1b[0m checking draft with rhino-fix...");

@@ -9,7 +9,10 @@ fn main() {
     let zig_dir = manifest_dir.join("../engine-zig");
     let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
 
-    println!("cargo:rerun-if-changed={}", zig_dir.join("build.zig").display());
+    println!(
+        "cargo:rerun-if-changed={}",
+        zig_dir.join("build.zig").display()
+    );
     for file in ["c_api.zig", "quant.zig", "gguf.zig", "mmap_streamer.zig"] {
         println!(
             "cargo:rerun-if-changed={}",
@@ -23,7 +26,9 @@ fn main() {
         .map(|o| o.status.success())
         .unwrap_or(false);
     if !zig_ok {
-        println!("cargo:warning=zig compiler not found; building nioxs-engine without Zig SIMD kernels");
+        println!(
+            "cargo:warning=zig compiler not found; building nioxs-engine without Zig SIMD kernels"
+        );
         return;
     }
 

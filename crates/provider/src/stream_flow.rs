@@ -26,12 +26,7 @@ impl FlowMode {
     }
 }
 
-const THINK_OPEN: &[&str] = &[
-    "<think>",
-    "<thought>",
-    "<thinking>",
-    "<|begin_of_thought|>",
-];
+const THINK_OPEN: &[&str] = &["<think>", "<thought>", "<thinking>", "<|begin_of_thought|>"];
 const THINK_CLOSE: &[&str] = &[
     "</think>",
     "</thought>",
@@ -202,8 +197,7 @@ impl StreamFlow {
 
                 if let Some(tag_len) = matched_open {
                     let tag_start = self.stream_buffer.find('<').unwrap_or(0);
-                    let open_tag =
-                        self.stream_buffer[tag_start..tag_start + tag_len].to_string();
+                    let open_tag = self.stream_buffer[tag_start..tag_start + tag_len].to_string();
                     self.open_think_tag = Some(open_tag.clone());
                     if !self.hide_think {
                         if self.show_think_tags {

@@ -25,8 +25,7 @@ use nioxs_engine::{AstEngine, DevicePreference};
 use routing::{
     TierPaths, compact_verify_issue, lead_system_prompt, parse_lead_route, parse_rhino_route,
     pod_gguf_path, resolve_lora_path, resolve_orca_xs_dir, resolve_tier_paths,
-    rhino_lead_system_prompt, rhino_role_gguf_name, system_prompt_for_pod,
-    system_prompt_for_rhino,
+    rhino_lead_system_prompt, rhino_role_gguf_name, system_prompt_for_pod, system_prompt_for_rhino,
 };
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -336,7 +335,10 @@ impl NioSdk {
                     .iter()
                     .map(|m| format!("- {}: {}", m.trigger, m.content))
                     .collect();
-                mem_block = format!("[Known User Facts / Taught Memories]\n{}\n\n", lines.join("\n"));
+                mem_block = format!(
+                    "[Known User Facts / Taught Memories]\n{}\n\n",
+                    lines.join("\n")
+                );
             }
         }
 
@@ -355,7 +357,10 @@ impl NioSdk {
                 lead_system_prompt()
             );
             let mut raw_route = String::new();
-            if let Ok(mut rx) = lead_engine.generate_stream(route_prompt, 12, 0.0, 0.9).await {
+            if let Ok(mut rx) = lead_engine
+                .generate_stream(route_prompt, 12, 0.0, 0.9)
+                .await
+            {
                 while let Some(tok) = rx.recv().await {
                     raw_route.push_str(&tok);
                 }
@@ -428,7 +433,12 @@ impl NioSdk {
         engine.set_device_preference(self.device_pref.into());
 
         let mut rx = engine
-            .generate_stream(formatted_prompt, opts.max_tokens, opts.temperature, opts.top_p)
+            .generate_stream(
+                formatted_prompt,
+                opts.max_tokens,
+                opts.temperature,
+                opts.top_p,
+            )
             .await?;
 
         let mut full_text = String::new();

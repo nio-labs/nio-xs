@@ -142,7 +142,10 @@ async fn models(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
         ("owl-xs", "Owl-XS (135M Atlas)"),
         ("owl", "Owl (0.5B Atlas)"),
         ("rhino-flash", "Rhino Flash (0.6B Lead + 1.7B Specialist)"),
-        ("rhino-pro-flash", "Rhino Pro Flash (0.6B Lead + 1.7B Uncensored)"),
+        (
+            "rhino-pro-flash",
+            "Rhino Pro Flash (0.6B Lead + 1.7B Uncensored)",
+        ),
         ("rhino", "Rhino (2x1.7B Parallel)"),
         ("rhino-pro", "Rhino Pro (2x1.7B Uncensored)"),
         ("rhino-max", "Rhino Max (2x4B Parallel)"),
@@ -435,11 +438,8 @@ async fn microlm_chat_handler(
             .find(|m| m.role == "user")
             .and_then(|m| m.content.as_str())
             .unwrap_or("");
-        let mems = nioxs_sdk::memory::retrieve_memories(
-            &nioxs_sdk::memory::memory_path(),
-            last_user,
-            3,
-        );
+        let mems =
+            nioxs_sdk::memory::retrieve_memories(&nioxs_sdk::memory::memory_path(), last_user, 3);
         if mems.is_empty() {
             String::new()
         } else {
@@ -447,7 +447,10 @@ async fn microlm_chat_handler(
                 .iter()
                 .map(|m| format!("- {}: {}", m.trigger, m.content))
                 .collect();
-            format!("\n\n[Known User Facts / Taught Memories]\n{}", lines.join("\n"))
+            format!(
+                "\n\n[Known User Facts / Taught Memories]\n{}",
+                lines.join("\n")
+            )
         }
     } else {
         String::new()

@@ -118,7 +118,11 @@ pub fn parse_route_and_chapters(raw: &str) -> (OwlFolio, usize) {
 fn infer_fallback_folio(prompt: &str, raw_tail: &str) -> OwlFolio {
     let p = prompt.to_ascii_lowercase();
     let r = raw_tail.to_ascii_lowercase();
-    if p.contains("bedtime") || p.contains("for kids") || p.contains("children") || p.contains("5-year-old") {
+    if p.contains("bedtime")
+        || p.contains("for kids")
+        || p.contains("children")
+        || p.contains("5-year-old")
+    {
         return OwlFolio::Kids;
     }
     if p.contains("romance") || p.contains("love story") {
@@ -135,7 +139,11 @@ fn infer_fallback_folio(prompt: &str, raw_tail: &str) -> OwlFolio {
     {
         return OwlFolio::Novel;
     }
-    if p.contains("revenue") || p.contains("margin") || p.contains("balance sheet") || p.contains("stock") {
+    if p.contains("revenue")
+        || p.contains("margin")
+        || p.contains("balance sheet")
+        || p.contains("stock")
+    {
         return OwlFolio::Finance;
     }
     OwlFolio::Encyclopedia

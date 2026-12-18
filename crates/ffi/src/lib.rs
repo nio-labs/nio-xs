@@ -27,7 +27,8 @@ pub type NioProgressCallback = Option<
 >;
 
 /// Token streaming callback invoked during `nio_sdk_generate_stream`.
-pub type NioTokenCallback = Option<extern "C" fn(token_utf8: *const c_char, user_data: *mut c_void)>;
+pub type NioTokenCallback =
+    Option<extern "C" fn(token_utf8: *const c_char, user_data: *mut c_void)>;
 
 thread_local! {
     static LAST_ERROR: RefCell<Option<CString>> = const { RefCell::new(None) };
