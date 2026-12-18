@@ -277,6 +277,58 @@ async fn microlm_chat_handler(
                         models_dir.display()
                     )),
                 }
+            } else if model_name.starts_with("mink") || model_name.starts_with("owl") {
+                let models_dir = nioxs_artifacts::resolve_models_dir();
+                let candidates: Vec<std::path::PathBuf> = match model_name {
+                    "mink-s" => vec![
+                        models_dir.join("mink-s-reflex-0.5b-iq3_xxs.gguf"),
+                        models_dir.join("mink-s-reflex-0.5b-iq3_s.gguf"),
+                    ],
+                    "mink-xs" => vec![
+                        models_dir.join("mink-xs-scout-135m-q4_k_m.gguf"),
+                        models_dir.join("mink-xs-builder-135m-q4_k_m.gguf"),
+                    ],
+                    "mink-xxs" => vec![models_dir.join("mink-xxs.gguf")],
+                    "mink" | "mink-1.5b" | "mink-pro-3b" => vec![
+                        models_dir.join("mink-builder-1.5b-q4_k_m.gguf"),
+                        models_dir.join("mink-scout-0.5b-q4_k_m.gguf"),
+                    ],
+                    "owl-xs" => vec![models_dir.join("owl-xs-135m-q4_k_m.gguf")],
+                    _ => vec![
+                        models_dir.join("owl-0.5b-iq3_xxs.gguf"),
+                        models_dir.join(format!("{model_name}.gguf")),
+                    ],
+                };
+                match candidates.into_iter().find(|p| p.is_file()) {
+                    Some(path) => {
+                        let tok = [
+                            models_dir.join("orca-tokenizer.json"),
+                            models_dir.join("orca-xs-tokenizer.json"),
+                            models_dir.join("tiger-tokenizer.json"),
+                        ]
+                        .into_iter()
+                        .find(|p| p.is_file());
+                        match tok {
+                            Some(tok_path) => {
+                                let mut eng = nioxs_engine::AstEngine::from_paths(path, tok_path);
+                                if let Ok(dev) = std::env::var("NIOXS_DEVICE") {
+                                    eng.set_device_preference(
+                                        nioxs_engine::DevicePreference::parse(&dev),
+                                    );
+                                }
+                                Ok(eng)
+                            }
+                            None => Err(anyhow::anyhow!(
+                                "Tokenizer 'orca-tokenizer.json' not found in {}",
+                                models_dir.display()
+                            )),
+                        }
+                    }
+                    None => Err(anyhow::anyhow!(
+                        "Model '{model_name}' not found in {}",
+                        models_dir.display()
+                    )),
+                }
             } else {
                 nioxs_engine::AstEngine::for_model(model_name)
             };
@@ -638,56 +690,20 @@ async fn chat(
         .unwrap_or(&request.model)
         .to_string();
     match model_norm.as_str() {
-        "nio-skate" | "skate" => {
-            return microlm_chat_handler("nio-skate", request, None).await;
-        }
-        "nio-beluga" | "beluga" => {
-            return microlm_chat_handler("nio-beluga", request, None).await;
-        }
-        "nio-blue" | "blue" => {
-            return microlm_chat_handler("blue", request, None).await;
-        }
-        "nio-cheetah" | "cheetah" => {
-            return microlm_chat_handler("cheetah", request, None).await;
-        }
-        "nio-tiger" | "tiger" => {
-            return microlm_chat_handler("tiger", request, None).await;
-        }
-        "nio-fox" | "fox" => {
-            return microlm_chat_handler("fox", request, None).await;
-        }
-        "nio-rabbit" | "rabbit" => {
-            return microlm_chat_handler("rabbit", request, None).await;
-        }
         "orca-xxs" | "orca_xxs" => {
             return microlm_chat_handler("orca-xxs", request, None).await;
         }
-        "orca" | "orca-nano" | "orca-mini" | "orca-omni" | "orca-max" | "orca-ultra" => {
+        "orca" | "orca-xs" | "orca-s" | "orca-nano" | "orca-mini" | "orca-omni" | "orca-packs"
+        | "orca-max" | "orca-ultra" => {
             return microlm_chat_handler(&model_norm, request, None).await;
         }
-        "nio-fin"
-        | "fin"
-        | "nio-fin-base"
-        | "fin-base"
-        | "nio-fin-kernel"
-        | "fin-kernel"
-        | "nio-fin-sql"
-        | "fin-sql"
-        | "nio-fin-concurrency"
-        | "fin-concurrency"
-        | "nio-fin-raft"
-        | "fin-raft" => {
-            return microlm_chat_handler("beluga", request, None).await;
+        "mink" | "mink-xxs" | "mink-xs" | "mink-s" | "mink-1.5b" | "mink-pro-3b" | "owl"
+        | "owl-xs" => {
+            return microlm_chat_handler(&model_norm, request, None).await;
         }
-        "nio-ray" | "ray" => {
-            return microlm_chat_handler("nio-ray", request, app.ray_engine.as_ref()).await;
+        m if m == "rhino" || m.starts_with("rhino-") => {
+            return microlm_chat_handler(m, request, None).await;
         }
-        "nio-manta" | "manta" | "nio-echo" | "echo" => {
-            return microlm_chat_handler("nio-manta", request, None).await;
-        }
-        "nio-viper" | "viper" => return microlm_chat_handler("nio-viper", request, None).await,
-        "nio-cuda" | "cuda" => return microlm_chat_handler("nio-cuda", request, None).await,
-        m if m.starts_with("rhino-") => return microlm_chat_handler(m, request, None).await,
         _ => {}
     }
     let turn_override = match headers.get("x-nioxs-turn-id") {
