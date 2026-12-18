@@ -381,7 +381,7 @@ async fn microlm_chat_handler(
             nioxs_sdk::routing::system_prompt_for_rhino(role)
         }
         m if m.starts_with("mink") => {
-            "You are Mink, a lightweight local AI assistant created by Nio Labs. When asked who you are or who made you, always answer that you are Mink, created by Nio Labs (never Alibaba Cloud or Qwen). Answer accurately, clearly, and concisely."
+            "You are Mink, a helpful, concise local AI assistant. Answer accurately and clearly."
         }
         _ => {
             "You are Nio, a lightweight AI coding assistant for the terminal. Answer questions accurately, clearly, and thoroughly. For greetings, give a warm 1-sentence greeting and ask what to code. Do not output unrequested code, ray tracing, or headers."
@@ -599,6 +599,7 @@ async fn microlm_chat_handler(
         "nio-beluga" | "beluga" => (0.6, 0.95),
         "nio-manta" | "manta" => (0.3, 0.90),
         "nio-skate" | "skate" => (0.65, 0.90),
+        m if m.starts_with("mink") => (0.25, 0.85),
         _ => (0.7, 0.90),
     };
 
