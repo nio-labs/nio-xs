@@ -115,9 +115,9 @@ pub fn append_replay(path: &Path, entry: &MinkReplayEntry) -> Result<(), String>
     Ok(())
 }
 
-const WEB_MEMORY_TTL_SECS: u64 = 24 * 60 * 60;
+pub const WEB_MEMORY_TTL_SECS: u64 = 24 * 60 * 60;
 
-fn is_memory_fresh(m: &MinkMemory, now: u64) -> bool {
+pub fn is_memory_fresh(m: &MinkMemory, now: u64) -> bool {
     if m.source == "web_healed" {
         now.saturating_sub(m.created_at) <= WEB_MEMORY_TTL_SECS
     } else {

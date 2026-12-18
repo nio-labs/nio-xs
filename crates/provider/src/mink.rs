@@ -904,6 +904,7 @@ mod tests {
 
     #[test]
     fn test_web_healed_memory_ttl() {
+        use nioxs_sdk::memory::{WEB_MEMORY_TTL_SECS, is_memory_fresh};
         let now = unix_now();
         let fresh_web = MinkMemory {
             id: 1,
