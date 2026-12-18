@@ -681,19 +681,20 @@ async fn microlm_chat_handler(
 }
 
 fn is_companion_model(model_name: &str) -> bool {
-    matches!(
-        model_name,
-        "beluga"
-            | "nio-beluga"
-            | "blue"
-            | "nio-blue"
-            | "manta"
-            | "nio-manta"
-            | "skate"
-            | "nio-skate"
-            | "rabbit"
-            | "nio-rabbit"
-    )
+    model_name.starts_with("mink")
+        || matches!(
+            model_name,
+            "beluga"
+                | "nio-beluga"
+                | "blue"
+                | "nio-blue"
+                | "manta"
+                | "nio-manta"
+                | "skate"
+                | "nio-skate"
+                | "rabbit"
+                | "nio-rabbit"
+        )
 }
 
 async fn chat(
