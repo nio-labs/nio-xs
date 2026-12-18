@@ -380,6 +380,9 @@ async fn microlm_chat_handler(
             let role = nioxs_sdk::routing::parse_rhino_route(m);
             nioxs_sdk::routing::system_prompt_for_rhino(role)
         }
+        m if m.starts_with("mink") => {
+            "You are Mink, Nio's fast local assistant. Answer accurately, clearly, and concisely."
+        }
         _ => {
             "You are Nio, a lightweight AI coding assistant for the terminal. Answer questions accurately, clearly, and thoroughly. For greetings, give a warm 1-sentence greeting and ask what to code. Do not output unrequested code, ray tracing, or headers."
         }
@@ -424,7 +427,35 @@ async fn microlm_chat_handler(
         format!("{client_system}{tools_xml}")
     };
 
-    prompt.push_str(&format!("<|im_start|>system\n{full_system}<|im_end|>\n"));
+    let memory_block = if model_name.starts_with("mink") {
+        let last_user = request
+            .messages
+            .iter()
+            .rev()
+            .find(|m| m.role == "user")
+            .and_then(|m| m.content.as_str())
+            .unwrap_or("");
+        let mems = nioxs_sdk::memory::retrieve_memories(
+            &nioxs_sdk::memory::memory_path(),
+            last_user,
+            3,
+        );
+        if mems.is_empty() {
+            String::new()
+        } else {
+            let lines: Vec<String> = mems
+                .iter()
+                .map(|m| format!("- {}: {}", m.trigger, m.content))
+                .collect();
+            format!("\n\n[Known User Facts / Taught Memories]\n{}", lines.join("\n"))
+        }
+    } else {
+        String::new()
+    };
+
+    prompt.push_str(&format!(
+        "<|im_start|>system\n{full_system}{memory_block}<|im_end|>\n"
+    ));
     for msg in &request.messages {
         if msg.role == "system" {
             continue;
