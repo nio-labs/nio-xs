@@ -427,6 +427,71 @@ async fn microlm_chat_handler(
         format!("{client_system}{tools_xml}")
     };
 
+    if model_name.starts_with("mink") {
+        let last_user_raw = request
+            .messages
+            .iter()
+            .rev()
+            .find(|m| m.role == "user")
+            .and_then(|m| m.content.as_str())
+            .unwrap_or("")
+            .trim();
+        let lower_q = last_user_raw.to_ascii_lowercase();
+        let asks_identity = [
+            "who are you",
+            "what are you",
+            "what is your name",
+            "what's your name",
+            "who created you",
+            "who made you",
+            "who built you",
+        ]
+        .iter()
+        .any(|kw| lower_q.contains(kw));
+        if asks_identity {
+            let reply = "I am Mink, a lightweight local AI assistant created by Nio Labs.";
+            let id = format!(
+                "chatcmpl-mink-{}",
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_nanos())
+                    .unwrap_or(0)
+            );
+            if request.stream.unwrap_or(false) {
+                let chunks = [
+                    format!(
+                        "data: {}\n\n",
+                        json!({"id": id, "object": "chat.completion.chunk", "created": 0, "model": model_name, "choices": [{"index": 0, "delta": {"role": "assistant", "content": reply}, "finish_reason": null}]})
+                    ),
+                    format!(
+                        "data: {}\n\n",
+                        json!({"id": id, "object": "chat.completion.chunk", "created": 0, "model": model_name, "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]})
+                    ),
+                    "data: [DONE]\n\n".to_string(),
+                ];
+                let body = axum::body::Body::from(chunks.concat());
+                return Response::builder()
+                    .status(StatusCode::OK)
+                    .header("content-type", "text/event-stream")
+                    .header("cache-control", "no-cache")
+                    .body(body)
+                    .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
+            }
+            return Json(json!({
+                "id": id,
+                "object": "chat.completion",
+                "created": 0,
+                "model": model_name,
+                "choices": [{
+                    "index": 0,
+                    "message": {"role": "assistant", "content": reply},
+                    "finish_reason": "stop"
+                }]
+            }))
+            .into_response();
+        }
+    }
+
     let memory_block = if model_name.starts_with("mink") {
         let last_user = request
             .messages
