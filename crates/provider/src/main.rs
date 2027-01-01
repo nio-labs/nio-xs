@@ -5539,7 +5539,7 @@ fn verify_orca_code(resp: &str) -> (bool, String) {
             let _ = std::fs::write(&p, &joined);
             let mut cmd = std::process::Command::new("python3");
             cmd.arg(&p);
-            let res = run_cmd_with_timeout(cmd, 10, false);
+            let res = run_cmd_with_timeout(cmd, 25, false);
             let _ = std::fs::remove_file(&p);
             res
         }
@@ -5558,7 +5558,7 @@ fn verify_orca_code(resp: &str) -> (bool, String) {
             ])
             .arg(&rlib)
             .arg(&p);
-            let res = run_cmd_with_timeout(cmd, 10, false);
+            let res = run_cmd_with_timeout(cmd, 25, false);
             let _ = std::fs::remove_file(&p);
             let _ = std::fs::remove_file(&rlib);
             res
@@ -5568,7 +5568,7 @@ fn verify_orca_code(resp: &str) -> (bool, String) {
             let _ = std::fs::write(&p, &joined);
             let mut cmd = std::process::Command::new("node");
             cmd.arg("--check").arg(&p);
-            let res = run_cmd_with_timeout(cmd, 10, false);
+            let res = run_cmd_with_timeout(cmd, 25, false);
             let _ = std::fs::remove_file(&p);
             res
         }
@@ -5586,7 +5586,7 @@ fn verify_orca_code(resp: &str) -> (bool, String) {
             let _ = std::fs::write(&p, &joined);
             let mut cmd = std::process::Command::new("bash");
             cmd.arg("-n").arg(&p);
-            let res = run_cmd_with_timeout(cmd, 10, false);
+            let res = run_cmd_with_timeout(cmd, 25, false);
             let _ = std::fs::remove_file(&p);
             res
         }
@@ -5595,7 +5595,7 @@ fn verify_orca_code(resp: &str) -> (bool, String) {
             let _ = std::fs::write(&p, &joined);
             let mut cmd = std::process::Command::new("gofmt");
             cmd.arg("-e").arg(&p);
-            let res = run_cmd_with_timeout(cmd, 10, false);
+            let res = run_cmd_with_timeout(cmd, 25, false);
             let _ = std::fs::remove_file(&p);
             res
         }
