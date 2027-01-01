@@ -1213,6 +1213,29 @@ impl AstEngine {
                 "nio-cuda.Q4_0.gguf",
             ],
             "orca-xxs" | "orca_xxs" => &["orca-xxs-70m-q8_0.gguf", "orca-xxs-70m-q4_k_m.gguf"],
+            "rhino" | "rhino-pro" => &[
+                "rhino-lead-1.7b-q4_k_m.gguf",
+                "rhino-think-1.7b-q4_k_m.gguf",
+                "rhino-code-1.7b-q4_k_m.gguf",
+            ],
+            "rhino-flash" | "rhino-pro-flash" => &[
+                "rhino-lead-0.6b-q4_k_m.gguf",
+                "rhino-lead-1.7b-q4_k_m.gguf",
+                "rhino-think-1.7b-q4_k_m.gguf",
+            ],
+            "rhino-max" | "rhino-pro-max" => &[
+                "rhino-lead-4b-q4_k_m.gguf",
+                "rhino-think-4b-q4_k_m.gguf",
+                "rhino-lead-1.7b-q4_k_m.gguf",
+            ],
+            "mink" | "mink-1.5b" => &[
+                "mink-builder-1.5b-q4_k_m.gguf",
+                "mink-scout-0.5b-q4_k_m.gguf",
+            ],
+            "mink-s" => &["mink-s-reflex-0.5b-iq3_xxs.gguf", "mink-scout-0.5b-q4_k_m.gguf"],
+            "mink-xs" => &["mink-xs-builder-135m-q4_k_m.gguf", "mink-xs-scout-135m-q4_k_m.gguf"],
+            "mink-pro-3b" => &["mink-pro-3b-q4_k_m.gguf"],
+            "owl" | "owl-xs" => &["owl-0.5b-q4_k_m.gguf", "owl-xs-135m-q4_k_m.gguf"],
             _ => &[
                 "nio-ray-ast.Q4_0.gguf",
                 "nio-ray-moe.Q4_K_M.gguf",
@@ -1312,6 +1335,32 @@ impl AstEngine {
                 let candidate2 = model.with_file_name("nio-blue-tokenizer.json");
                 if candidate2.is_file() {
                     return candidate2;
+                }
+            }
+            if s.contains("rhino") {
+                let cand = model.with_file_name("rhino-tokenizer.json");
+                if cand.is_file() {
+                    return cand;
+                }
+            }
+            if s.contains("mink") {
+                let cand = model.with_file_name("mink-tokenizer.json");
+                if cand.is_file() {
+                    return cand;
+                }
+                let fallback = model.with_file_name("orca-tokenizer.json");
+                if fallback.is_file() {
+                    return fallback;
+                }
+            }
+            if s.contains("owl") {
+                let cand = model.with_file_name("owl-tokenizer.json");
+                if cand.is_file() {
+                    return cand;
+                }
+                let fallback = model.with_file_name("orca-tokenizer.json");
+                if fallback.is_file() {
+                    return fallback;
                 }
             }
             if s.contains("fin") || s.contains("hydra") {
