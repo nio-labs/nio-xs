@@ -1,7 +1,9 @@
 use axum::{
     Json, Router,
+    body::Body,
     extract::{DefaultBodyLimit, State},
-    http::{HeaderMap, StatusCode},
+    http::{HeaderMap, HeaderValue, Method, Request, StatusCode},
+    middleware::{self, Next},
     response::{
         IntoResponse, Response,
         sse::{Event, Sse},
@@ -61,6 +63,29 @@ pub struct App {
     pub instance: String,
 }
 
+async fn cors_middleware(req: Request<Body>, next: Next) -> Response {
+    let mut res = if req.method() == Method::OPTIONS {
+        StatusCode::NO_CONTENT.into_response()
+    } else {
+        next.run(req).await
+    };
+    let h = res.headers_mut();
+    h.insert("access-control-allow-origin", HeaderValue::from_static("*"));
+    h.insert(
+        "access-control-allow-methods",
+        HeaderValue::from_static("GET, POST, OPTIONS"),
+    );
+    h.insert(
+        "access-control-allow-headers",
+        HeaderValue::from_static("Content-Type, Authorization"),
+    );
+    h.insert(
+        "access-control-allow-private-network",
+        HeaderValue::from_static("true"),
+    );
+    res
+}
+
 pub fn router(app: App) -> Router {
     Router::new()
         .route("/health", get(health))
@@ -71,6 +96,7 @@ pub fn router(app: App) -> Router {
         .route("/v1/decide", post(decide))
         .route("/v1/turns/:turn_id/cancel", post(cancel))
         .layer(DefaultBodyLimit::max(MAX_REQUEST_BYTES))
+        .layer(middleware::from_fn(cors_middleware))
         .with_state(Arc::new(app))
 }
 

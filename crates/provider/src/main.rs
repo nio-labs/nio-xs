@@ -2993,7 +2993,7 @@ Environment: NIOXS_LISTEN (127.0.0.1:7460), NIOXS_DEVICE (auto|cpu|gpu), NIOXS_D
             .as_nanos()
     );
     let ast_engine: Option<nioxs_engine::AstEngine> = None;
-    let microlm_banner = "Sovereign MicroLM Fleet (Blue, Beluga, Manta, Viper, Dolphin)";
+    let microlm_banner = "Sovereign Fleet (Orca, Mink, Owl, Rhino)";
     let active_hw = nioxs_engine::ActiveDevice::detect(server_device_pref);
     let listener = tokio::net::TcpListener::bind(listen).await?;
     let addr = listener.local_addr()?;
