@@ -1,7 +1,10 @@
 use axum::{
     Json, Router,
     body::Body,
-    extract::{DefaultBodyLimit, State},
+    extract::{
+        DefaultBodyLimit, Query, State,
+        ws::{Message as WsMessage, WebSocket, WebSocketUpgrade},
+    },
     http::{HeaderMap, HeaderValue, Method, Request, StatusCode},
     middleware::{self, Next},
     response::{
@@ -17,6 +20,7 @@ use nioxs_contracts::{
 };
 use nioxs_nano::companion::{self, CodingConsult};
 use nioxs_nano::{Model, decide_with_model};
+use tokio::io::AsyncReadExt;
 mod flow;
 pub mod journal;
 pub mod manta_plan;
@@ -95,6 +99,8 @@ pub fn router(app: App) -> Router {
         .route("/v1/chat/completions", post(chat))
         .route("/v1/decide", post(decide))
         .route("/v1/turns/:turn_id/cancel", post(cancel))
+        .route("/ws/cli", get(ws_cli))
+        .route("/v1/ws/cli", get(ws_cli))
         .layer(DefaultBodyLimit::max(MAX_REQUEST_BYTES))
         .layer(middleware::from_fn(cors_middleware))
         .with_state(Arc::new(app))
@@ -115,6 +121,225 @@ fn authorized(app: &App, headers: &HeaderMap) -> bool {
             .and_then(|v| v.to_str().ok())
             .is_some_and(|v| v.strip_prefix("Bearer ") == Some(token.as_str()))
     })
+}
+
+#[derive(serde::Deserialize, Default)]
+struct WsQuery {
+    token: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+struct WsCliRequest {
+    model: String,
+    prompt: String,
+    #[serde(default)]
+    system: String,
+    #[serde(default)]
+    max_tokens: Option<usize>,
+}
+
+fn build_cli_args(req: &WsCliRequest) -> Vec<String> {
+    let model = req
+        .model
+        .strip_prefix("nioxs::")
+        .unwrap_or(&req.model)
+        .trim();
+    let combined = if req.system.trim().is_empty() {
+        req.prompt.clone()
+    } else {
+        format!("{}\n\n{}", req.system.trim(), req.prompt)
+    };
+    let max_tok = req.max_tokens.unwrap_or(512).clamp(1, 8192).to_string();
+
+    if model == "rhino" || model.starts_with("rhino-") {
+        let mut args = vec![
+            if model.contains("pro") {
+                "rhino-pro"
+            } else {
+                "rhino"
+            }
+            .to_string(),
+        ];
+        if model.contains("flash") {
+            args.push("--flash".to_string());
+        }
+        if model.contains("max") {
+            args.push("--max".to_string());
+        }
+        args.push("-n".to_string());
+        args.push(max_tok);
+        args.push(combined);
+        return args;
+    }
+    if model == "mink-xs" || model == "mink-s" {
+        return vec![model.to_string(), combined];
+    }
+    if model == "mink" || model.starts_with("mink-") {
+        return vec!["mink".to_string(), combined];
+    }
+    if model == "owl" || model == "owl-xs" {
+        return vec![model.to_string(), combined];
+    }
+    if model.starts_with("orca") {
+        return vec![
+            model.to_string(),
+            "--no-think".to_string(),
+            "-n".to_string(),
+            max_tok,
+            combined,
+        ];
+    }
+    vec!["-n".to_string(), max_tok, combined]
+}
+
+async fn ws_cli(
+    ws: WebSocketUpgrade,
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Query(query): Query<WsQuery>,
+) -> Response {
+    let token_ok = authorized(&app, &headers)
+        || app
+            .api_token
+            .as_ref()
+            .is_some_and(|t| query.token.as_deref() == Some(t.as_str()));
+    if !token_ok {
+        return error(
+            StatusCode::UNAUTHORIZED,
+            "authentication_error",
+            "provider authentication required",
+        );
+    }
+    ws.on_upgrade(handle_ws_cli)
+}
+
+async fn handle_ws_cli(mut socket: WebSocket) {
+    let first_msg = match socket.recv().await {
+        Some(Ok(WsMessage::Text(txt))) => txt,
+        _ => return,
+    };
+    let req: WsCliRequest = match serde_json::from_str(&first_msg) {
+        Ok(r) => r,
+        Err(e) => {
+            let _ = socket
+                .send(WsMessage::Text(
+                    json!({"type":"error","code":"invalid_request","message":format!("Invalid WebSocket CLI payload: {e}")}).to_string(),
+                ))
+                .await;
+            return;
+        }
+    };
+
+    let exe = match std::env::current_exe() {
+        Ok(p) => p,
+        Err(e) => {
+            let _ = socket
+                .send(WsMessage::Text(
+                    json!({"type":"error","code":"cli_error","message":format!("Failed to locate nioxs binary: {e}")}).to_string(),
+                ))
+                .await;
+            return;
+        }
+    };
+
+    let args = build_cli_args(&req);
+    let mut cmd = tokio::process::Command::new(exe);
+    cmd.args(&args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+
+    let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(e) => {
+            let _ = socket
+                .send(WsMessage::Text(
+                    json!({"type":"error","code":"cli_error","message":format!("Failed to spawn nioxs CLI: {e}")}).to_string(),
+                ))
+                .await;
+            return;
+        }
+    };
+
+    let mut stdout = child.stdout.take().expect("piped stdout");
+    let mut stderr = child.stderr.take().expect("piped stderr");
+    let stderr_task = tokio::spawn(async move {
+        let mut s = String::new();
+        let _ = stderr.read_to_string(&mut s).await;
+        s
+    });
+
+    let mut buf = [0u8; 4096];
+    let mut cancelled = false;
+    loop {
+        tokio::select! {
+            read_res = stdout.read(&mut buf) => {
+                match read_res {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        let text = String::from_utf8_lossy(&buf[..n]).to_string();
+                        if socket
+                            .send(WsMessage::Text(json!({"type":"chunk","content":text}).to_string()))
+                            .await
+                            .is_err()
+                        {
+                            cancelled = true;
+                            break;
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+            ws_in = socket.recv() => {
+                match ws_in {
+                    None | Some(Err(_)) | Some(Ok(WsMessage::Close(_))) => {
+                        cancelled = true;
+                        break;
+                    }
+                    Some(Ok(WsMessage::Text(t))) if t.contains("cancel") => {
+                        cancelled = true;
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    if cancelled {
+        let _ = child.kill().await;
+        return;
+    }
+
+    let status = child.wait().await;
+    let err_out = stderr_task.await.unwrap_or_default();
+    let ok = status.as_ref().is_ok_and(|s| s.success());
+    if !ok {
+        let msg = if err_out.trim().is_empty() {
+            format!(
+                "nioxs CLI exited with status {:?}",
+                status.map(|s| s.code())
+            )
+        } else {
+            err_out.trim().to_string()
+        };
+        let code = if msg.contains("nioxs pull") || msg.contains("not found") {
+            "engine_unavailable"
+        } else {
+            "cli_error"
+        };
+        let _ = socket
+            .send(WsMessage::Text(
+                json!({"type":"error","code":code,"message":msg}).to_string(),
+            ))
+            .await;
+    } else {
+        let _ = socket
+            .send(WsMessage::Text(
+                json!({"type":"done","exit_code":0}).to_string(),
+            ))
+            .await;
+    }
 }
 
 async fn health() -> Json<Value> {
