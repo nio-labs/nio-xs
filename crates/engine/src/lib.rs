@@ -1232,8 +1232,14 @@ impl AstEngine {
                 "mink-builder-1.5b-q4_k_m.gguf",
                 "mink-scout-0.5b-q4_k_m.gguf",
             ],
-            "mink-s" => &["mink-s-reflex-0.5b-iq3_xxs.gguf", "mink-scout-0.5b-q4_k_m.gguf"],
-            "mink-xs" => &["mink-xs-builder-135m-q4_k_m.gguf", "mink-xs-scout-135m-q4_k_m.gguf"],
+            "mink-s" => &[
+                "mink-s-reflex-0.5b-iq3_xxs.gguf",
+                "mink-scout-0.5b-q4_k_m.gguf",
+            ],
+            "mink-xs" => &[
+                "mink-xs-builder-135m-q4_k_m.gguf",
+                "mink-xs-scout-135m-q4_k_m.gguf",
+            ],
             "mink-pro-3b" => &["mink-pro-3b-q4_k_m.gguf"],
             "owl" | "owl-xs" => &["owl-0.5b-q4_k_m.gguf", "owl-xs-135m-q4_k_m.gguf"],
             _ => &[
