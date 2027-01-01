@@ -864,6 +864,23 @@ impl LoadingStatus {
     }
 }
 
+fn is_llama_cli_banner_line(trimmed: &str) -> bool {
+    trimmed == "Loading model..."
+        || trimmed.starts_with("build ")
+        || trimmed.starts_with("model ")
+        || trimmed.starts_with("ftype ")
+        || trimmed.starts_with("modalities ")
+        || trimmed == "available commands:"
+        || trimmed.starts_with("/exit ")
+        || trimmed.starts_with("/regen ")
+        || trimmed.starts_with("/clear ")
+        || trimmed.starts_with("/read ")
+        || trimmed.starts_with("/glob ")
+        || trimmed.starts_with("[Start thinking]")
+        || trimmed.starts_with("[End thinking]")
+        || (!trimmed.is_empty() && trimmed.chars().all(|c| matches!(c, '▄' | '█' | '▀' | ' ')))
+}
+
 fn stream_runner_stdout(
     mut stdout: std::process::ChildStdout,
     tx: &tokio::sync::mpsc::Sender<String>,
@@ -876,6 +893,8 @@ fn stream_runner_stdout(
     let mut utf8_buf: Vec<u8> = Vec::with_capacity(512);
     let mut line_buf = String::new();
     let mut line_flushed = false;
+    let mut skipping_prompt_echo = false;
+    let mut seen_generation = false;
 
     loop {
         let n = match stdout.read(&mut raw) {
@@ -901,21 +920,54 @@ fn stream_runner_stdout(
             if ch == '\n' {
                 let trimmed = line_buf.trim();
                 if !line_flushed {
+                    if !seen_generation && is_llama_cli_banner_line(trimmed) {
+                        line_buf.clear();
+                        continue;
+                    }
+                    if !seen_generation && trimmed.starts_with("> ") {
+                        skipping_prompt_echo = true;
+                        line_buf.clear();
+                        continue;
+                    }
+                    if skipping_prompt_echo {
+                        if trimmed.is_empty()
+                            || trimmed.contains("<|im_end|>")
+                            || trimmed.contains("<|im_start|>")
+                            || trimmed == "<think>"
+                            || trimmed == "</think>"
+                        {
+                            if trimmed == "</think>" || trimmed.is_empty() {
+                                // Prompt echo ends after the assistant prefill block
+                                if trimmed.is_empty() {
+                                    skipping_prompt_echo = false;
+                                }
+                            }
+                            line_buf.clear();
+                            continue;
+                        }
+                        skipping_prompt_echo = false;
+                    }
                     if trimmed.starts_with("[ Prompt:")
                         || trimmed.starts_with("Exiting...")
-                        || trimmed == ">"
+                        || (seen_generation && trimmed == ">")
                     {
                         return;
+                    }
+                    if is_llama_cli_banner_line(trimmed) {
+                        line_buf.clear();
+                        continue;
                     }
                     if let Some(rest) = trimmed.strip_prefix("<audit>") {
                         let stripped = rest.trim();
                         if !stripped.is_empty() {
+                            seen_generation = true;
                             let _ = tx.blocking_send(format!("{stripped}\n"));
                         }
                         line_buf.clear();
                         continue;
                     }
                     if !line_buf.is_empty() {
+                        seen_generation = true;
                         if tx.blocking_send(format!("{line_buf}\n")).is_err() {
                             return;
                         }
@@ -938,12 +990,18 @@ fn stream_runner_stdout(
                 continue;
             }
 
+            if skipping_prompt_echo || !seen_generation {
+                // Buffer full lines until llama-cli's startup banner & prompt echo finish.
+                continue;
+            }
+
             let trimmed = line_buf.trim_start();
             let could_be_marker = trimmed.is_empty()
                 || STOP_PREFIXES
                     .iter()
                     .any(|p| p.starts_with(trimmed) || trimmed.starts_with(p));
             if !could_be_marker {
+                seen_generation = true;
                 if tx.blocking_send(std::mem::take(&mut line_buf)).is_err() {
                     return;
                 }
@@ -952,9 +1010,12 @@ fn stream_runner_stdout(
         }
     }
 
-    if !line_flushed && !line_buf.is_empty() {
+    if !line_flushed && !line_buf.is_empty() && !skipping_prompt_echo {
         let trimmed = line_buf.trim();
-        if !trimmed.starts_with("[ Prompt:") && !trimmed.starts_with("Exiting...") && trimmed != ">"
+        if !trimmed.starts_with("[ Prompt:")
+            && !trimmed.starts_with("Exiting...")
+            && trimmed != ">"
+            && !is_llama_cli_banner_line(trimmed)
         {
             let _ = tx.blocking_send(line_buf);
         }
@@ -2151,6 +2212,7 @@ impl AstEngine {
                     } else {
                         std::process::Stdio::null()
                     };
+                    cmd.stdin(std::process::Stdio::null());
                     cmd.stdout(std::process::Stdio::piped());
                     cmd.stderr(stderr_cfg);
 
@@ -2210,6 +2272,7 @@ impl AstEngine {
                         cmd.env("LD_LIBRARY_PATH", joined);
                     }
                 }
+                cmd.stdin(std::process::Stdio::null());
                 cmd.stdout(std::process::Stdio::piped());
                 cmd.stderr(std::process::Stdio::null());
 
