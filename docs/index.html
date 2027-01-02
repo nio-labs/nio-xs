@@ -69,7 +69,6 @@
           <a href="#fleet" class="nav-link">6. Production Model Fleet</a>
           <a href="#nionano" class="nav-link">7. NioNano Decision Model</a>
           <a href="#flow" class="nav-link">8. NioFlow routing</a>
-          <a href="#profiles" class="nav-link">9. Workflow profiles</a>
         </div>
         <div class="nav-section">
           <div class="nav-section-title">Protocols &amp; tools</div>
@@ -369,86 +368,6 @@ nioxs serve</code></pre>
               <tr><td><strong>Rhino</strong></td><td><code>rhino-flash</code>, <code>rhino-pro-flash</code>, <code>rhino</code>, <code>rhino-pro</code>, <code>rhino-max</code>, <code>rhino-pro-max</code></td><td>High-reasoning parallel Lead + Think synthesis (up to 4B)</td><td><code>nioxs rhino "&lt;prompt&gt;"</code></td></tr>
             </tbody>
           </table></div>
-        </section>
-
-        <!-- 7. MODEL FAMILY & WORKFLOWS -->
-        <section id="profiles" class="doc-section">
-          <h2>7. Operational Workflow Profiles</h2>
-          <p>Each profile represents a specialized operational workflow and role contract. Choose one directly in your agent's model picker, or let <code>nio-flow</code> orchestrate them automatically:</p>
-
-          <div class="profile-grid">
-            <div class="profile-card">
-              <div class="profile-header">
-                <span class="profile-title">nio-flow</span>
-                <span class="profile-role-badge">Orchestrator</span>
-              </div>
-              <p class="profile-desc">Default plan-first entry point. Decomposes coding goals, delegates to specialized profiles, and lets the final specialist answer (runs without Helm by default; opt in via <code>--helm</code>).</p>
-              <div class="profile-contract">Handoff: Bounded Memory (32 tasks / 10m)</div>
-            </div>
-
-            <div class="profile-card">
-              <div class="profile-header">
-                <span class="profile-title">nio-nano</span>
-                <span class="profile-role-badge">MicroLM</span>
-              </div>
-              <p class="profile-desc">46 KB local CPU-native model. Runs &lt;0.5ms intent triage, compiler diagnostic analysis, symbol search, and in-TUI directives.</p>
-              <div class="profile-contract">Engine: Multinomial Naive Bayes</div>
-            </div>
-
-            <div class="profile-card">
-              <div class="profile-header">
-                <span class="profile-title">nio-atom</span>
-                <span class="profile-role-badge">Builder</span>
-              </div>
-              <p class="profile-desc">Constructs code changes and builds verification pipelines. Emits structured patch contracts and sanity checks.</p>
-              <div class="profile-contract">Contract: AtomContract { edits, checks }</div>
-            </div>
-
-            <div class="profile-card">
-              <div class="profile-header">
-                <span class="profile-title">nio-neon</span>
-                <span class="profile-role-badge">Inspector</span>
-              </div>
-              <p class="profile-desc">Deep code review and root-cause bug diagnosis. Audits actual project evidence against proposed mutations without hallucinated paths.</p>
-              <div class="profile-contract">Contract: NeonReviewContract { verdict, findings }</div>
-            </div>
-
-            <div class="profile-card">
-              <div class="profile-header">
-                <span class="profile-title">nio-helm</span>
-                <span class="profile-role-badge">Decision Arbiter</span>
-              </div>
-              <p class="profile-desc">The final gatekeeper. Issues evidence-backed Go, Conditional Go, or No-Go decisions with specific blockers and criteria.</p>
-              <div class="profile-contract">Verdict: Go | ConditionalGo | NoGo</div>
-            </div>
-
-            <div class="profile-card">
-              <div class="profile-header">
-                <span class="profile-title">nio-thinker</span>
-                <span class="profile-role-badge">Reflector</span>
-              </div>
-              <p class="profile-desc">Deep reflection loop across three phases: Draft ➔ Challenge ➔ Refine. Tests assumptions and exposes blind spots.</p>
-              <div class="profile-contract">Phases: Draft ➔ Challenge ➔ Refine</div>
-            </div>
-
-            <div class="profile-card">
-              <div class="profile-header">
-                <span class="profile-title">nio-scout</span>
-                <span class="profile-role-badge">Researcher</span>
-              </div>
-              <p class="profile-desc">Autonomous web &amp; documentation investigator. Caches verified excerpts in NioDB with durable cryptographic evidence.</p>
-              <div class="profile-contract">Store: nano_cache (2,000 quota, 24h TTL)</div>
-            </div>
-
-            <div class="profile-card">
-              <div class="profile-header">
-                <span class="profile-title">nio-nova</span>
-                <span class="profile-role-badge">Explorer</span>
-              </div>
-              <p class="profile-desc">Creative brainstorming and architecture alternatives. Produces distinct, feasible prototypes before locking in an implementation.</p>
-              <div class="profile-contract">Mode: Exploratory &amp; Divergent Design</div>
-            </div>
-          </div>
         </section>
 
         <!-- 8. NIONANO DECISION MODEL -->

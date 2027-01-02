@@ -12,8 +12,8 @@
   --accent-glow: color-mix(in srgb, var(--accent-color) 10%, transparent);
   --success-color: var(--on-success, #1a7f37);
   --code-bg: var(--on-surface-muted, #f6f8fa);
-  --font-sans: var(--on-font-sans, 'Inter', -apple-system, BlinkMacSystemFont, sans-serif);
-  --font-mono: var(--on-font-mono, 'Google Sans Code', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
+  --font-sans: 'Google Sans Code', 'Fira Code', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --font-mono: 'Google Sans Code', 'Fira Code', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   --sidebar-width: 290px;
 }
 
@@ -24,7 +24,7 @@
 }
 
 body {
-  font-family: var(--font-sans);
+  font-family: var(--font-mono);
   background-color: var(--bg-primary);
   color: var(--text-primary);
   line-height: 1.65;
