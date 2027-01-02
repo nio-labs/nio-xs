@@ -259,7 +259,7 @@ body {
 .badge-accent {
   background-color: var(--accent-glow);
   color: var(--accent-color);
-  border-color: rgba(9, 105, 218, 0.3);
+  border-color: color-mix(in srgb, var(--accent-color) 35%, transparent);
 }
 
 .hero-title {
