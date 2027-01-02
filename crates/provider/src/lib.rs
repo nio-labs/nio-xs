@@ -536,9 +536,26 @@ async fn microlm_chat_handler(
         if let Some(eng) = cache.get(model_name) {
             eng.clone()
         } else {
-            let loaded = if model_name.starts_with("rhino-") {
+            let loaded = if model_name == "rhino" || model_name.starts_with("rhino-") {
                 let models_dir = nioxs_artifacts::resolve_models_dir();
+                let is_max = model_name.contains("max");
+                let is_pro = model_name.contains("pro");
+                let is_flash = model_name.contains("flash");
+                let role =
+                    if model_name == "rhino" || model_name == "rhino-pro" || is_flash || is_max {
+                        "rhino-qa"
+                    } else {
+                        nioxs_sdk::routing::parse_rhino_route(model_name)
+                    };
                 let candidates = [
+                    models_dir.join(nioxs_sdk::routing::rhino_role_gguf_name(
+                        role, is_max, is_pro,
+                    )),
+                    models_dir.join(nioxs_sdk::routing::rhino_role_gguf_name(
+                        "rhino-think",
+                        is_max,
+                        is_pro,
+                    )),
                     models_dir.join(format!("{model_name}-q4_k_m.gguf")),
                     models_dir.join(format!("{model_name}.gguf")),
                 ];
@@ -655,8 +672,13 @@ async fn microlm_chat_handler(
         "nio-cuda" | "cuda" => {
             "You are Nio, a high-performance terminal coding assistant. Deliver accurate, well-structured code solutions."
         }
-        m if m.starts_with("rhino-") => {
-            let role = nioxs_sdk::routing::parse_rhino_route(m);
+        m if m == "rhino" || m.starts_with("rhino-") => {
+            let role =
+                if m == "rhino" || m == "rhino-pro" || m.contains("flash") || m.contains("max") {
+                    "rhino-qa"
+                } else {
+                    nioxs_sdk::routing::parse_rhino_route(m)
+                };
             nioxs_sdk::routing::system_prompt_for_rhino(role)
         }
         m if m.starts_with("mink") => {
