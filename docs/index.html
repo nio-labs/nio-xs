@@ -21,7 +21,7 @@
     <a href="#overview" class="brand-title">
       <img class="brand-logo" src="logo.svg" alt="NioXS logo">
       <span class="brand-name">NioXS</span>
-      <span class="badge">v0.5.7</span>
+      <span class="badge">v0.7.19</span>
     </a>
     <button class="theme-toggle-btn" type="button" aria-label="Toggle theme">
       <span class="theme-icon">
@@ -51,8 +51,8 @@
         </div>
         <div class="nav-section">
           <div class="nav-section-title">Architecture &amp; models</div>
-          <a href="#nioviper" class="nav-link">5. NioViper 50M (Swiss Gear)</a>
-          <a href="#fleet" class="nav-link">6. Full-Brain Fleet &amp; Companions</a>
+          <a href="#orca" class="nav-link">5. Orca Pod Fleet</a>
+          <a href="#fleet" class="nav-link">6. Production Model Fleet</a>
           <a href="#nionano" class="nav-link">7. NioNano Decision Model</a>
           <a href="#flow" class="nav-link">8. NioFlow routing</a>
           <a href="#profiles" class="nav-link">9. Workflow profiles</a>
@@ -90,7 +90,7 @@
         <section id="overview" class="doc-section">
           <div class="hero-header">
             <div class="hero-badges">
-              <span class="badge badge-accent">Release v0.5.7</span>
+              <span class="badge badge-accent">Release v0.7.19</span>
               <span class="badge">AXIS = AI + XS</span>
               <span class="badge">Rust orchestration</span>
               <span class="badge">OpenAI-compatible API</span>
@@ -147,25 +147,25 @@
           </div>
 
           <h3>Model Invocation &amp; Automated Weights Pulling</h3>
-          <p>Direct CLI execution and verified weight caching across all fleet tiers:</p>
+          <p>Direct CLI execution, gateway serving, and verified weight caching across all current fleet tiers:</p>
           <div class="code-wrapper">
             <button class="copy-btn" type="button">Copy</button>
-            <pre><code class="language-bash"># Pull verified model weights (Orca Sovereign Pod Fleets &amp; Companions)
+            <pre><code class="language-bash"># Pull verified model weights (Orca, Mink, Owl, Rhino)
 nioxs pull orca-nano
 nioxs pull orca-mini
-nioxs pull skate
-nioxs pull manta
-nioxs pull beluga
-nioxs pull tiger
+nioxs pull mink
+nioxs pull owl
+nioxs pull rhino
 
 # Run directly on CPU or GPU
 nioxs orca-nano "Write a Python function fib(n) with assert fib(6) == 8"
 nioxs orca-mini --verify "Implement a lock-free ring buffer in Python with tests"
-nioxs skate "Hello! How are you?"
-nioxs manta "Architect a zero-downtime PostgreSQL schema migration"
-nioxs beluga "Compare epoll and io_uring under high concurrency"
-nioxs tiger "Implement an SPSC lock-free bounded ring buffer with zero allocation"
-nioxs rabbit "Diagnose subtle memory leak in tokio broadcast subscriber queue"</code></pre>
+nioxs mink "Summarize the key differences between epoll and io_uring"
+nioxs owl "Draft a concise incident postmortem template"
+nioxs rhino "Architect a zero-downtime PostgreSQL schema migration"
+
+# Start the local OpenAI-compatible HTTP + WebSocket CLI gateway (:7460)
+nioxs serve</code></pre>
           </div>
         </section>
 
@@ -310,205 +310,49 @@ volumes:
           </table></div>
         </section>
 
-        <!-- 5. NIOVIPER 50M -->
-        <section id="nioviper" class="doc-section">
-          <h2>5. NioViper: The Terminal Swiss Gear (50M MicroLM)</h2>
-          <p><strong>NioViper</strong> is an exact <strong>50,000,000 parameter</strong> micro-oracle designed for instant, zero-hesitation terminal and DevOps actions. Running locally in <strong>sub-10ms</strong> with a peak RAM footprint strictly capped under <strong>38.5 MB</strong>, Viper replaces slow cloud lookups and complex syntax googling with direct muscle-memory reflexes.</p>
+        <!-- 5. ORCA POD FLEET -->
+        <section id="orca" class="doc-section">
+          <h2>5. Orca Pod Fleet: Verified Code Generation</h2>
+          <p><strong>Orca</strong> is NioXS's multi-pod coding architecture combining a Lead coordinator with specialized Action and Reasoning pods, plus optional <code>--verify</code> self-repair loops.</p>
 
           <div class="capsule-benefits">
             <article>
-              <h2>&lt; 10ms Latency</h2>
-              <p>Streams commands at <strong>160–220 tokens/sec</strong> (~140 words/sec) on standard laptop CPUs. Sub-12ms time-to-first-token.</p>
+              <h2>85.37%–92.07% HE</h2>
+              <p>Orca Nano (0.5B×13), Orca Mini (1.5B×13), and Orca Omni (0.5B+1.5B) scale from edge laptops to full workstation verification.</p>
             </article>
             <article>
-              <h2>38.5 MB Peak RAM</h2>
-              <p>Ultra-compact 32-byte SIMD block-aligned <code>Q4_0</code> GGUF (<strong>26.9 MB disk</strong>). Runs permanently in background without memory pressure.</p>
+              <h2>--verify Self-Repair</h2>
+              <p>Executes generated code against unit tests and assertions, feeding failures back to the pod fleet for automatic repair.</p>
             </article>
             <article>
-              <h2>Cross-Platform Reflex</h2>
-              <p>Auto-detects host OS and outputs native commands for POSIX Shell (Linux, macOS, WSL) and Windows PowerShell / CMD.</p>
+              <h2>HTTP &amp; WebSocket</h2>
+              <p>Run interactively in the terminal or expose all fleets via <code>nioxs serve</code> on HTTP (<code>/v1/chat/completions</code>) and WebSocket (<code>/ws/cli</code>).</p>
             </article>
           </div>
 
-          <h3>Direct Execution &amp; The Safety Clutch (<code>-x</code> / <code>--run</code>)</h3>
-          <p>Pass the <code>-x</code> flag to have NioViper synthesize the command and execute it natively on your terminal. A built-in <strong>Safety Clutch</strong> automatically intercepts destructive commands (such as <code>kill -9</code>, <code>rm -rf</code>, <code>git reset --hard</code>, <code>Stop-Process</code>) and prompts for confirmation:</p>
-
           <div class="code-wrapper">
             <button class="copy-btn" type="button">Copy</button>
-            <pre><code class="language-bash"># 1. Read-only search runs immediately:
-nioxs viper -x "crawl folder for database credentials"
-# -> Synthesizes: grep -rnE "(DB_PASS|DATABASE_URL|password)" .
-# -> Streams matched lines straight to your terminal!
+            <pre><code class="language-bash"># Run Orca Nano or Orca Mini with live test verification
+nioxs orca-nano --verify "Implement binary search in Python with edge-case tests"
+nioxs orca-mini --verify "Implement an SPSC ring buffer in Rust"
 
-# 2. Destructive actions trigger the safety clutch:
-nioxs viper -x "kill whatever process is holding port 3000"
-# -> Output:
-#    lsof -ti:3000 | xargs kill -9
-#    ⚡ Destructive command detected. Execute: "lsof -ti:3000 | xargs kill -9"? [Y/n]
-
-# 3. Auto-confirm in scripts or CI/CD pipelines:
-nioxs viper -x -y "kill port 3000"</code></pre>
-          </div>
-
-          <h3>Isolated Python Plugin Sandbox</h3>
-          <p>NioViper manages its own isolated Python environment in <code>~/.nioxs/plugins/venv</code>. It never touches or pollutes your global system Python or project dependencies:</p>
-          <div class="code-wrapper">
-            <button class="copy-btn" type="button">Copy</button>
-            <pre><code class="language-bash"># Install specialized tooling into the isolated sandbox
-nioxs viper plugin install duckdb
-nioxs viper plugin install tree-sitter
-
-# View installed sandbox plugins
-nioxs viper plugin list</code></pre>
+# Start the NioXS HTTP + WebSocket CLI gateway
+nioxs serve</code></pre>
           </div>
         </section>
 
-        <!-- 6. FLEET HIERARCHY -->
+        <!-- 6. PRODUCTION MODEL FLEET -->
         <section id="fleet" class="doc-section">
-          <h2>6. Full-Brain Fleet Hierarchy: MicroLM to Sovereign Titan</h2>
-          <p>In NioXS, reasoning models are <strong>never degraded or stripped</strong>. NioRay, NioApex, and Orca retain <strong>100% of their full transformer layers and reasoning weights</strong>. Memory efficiency is solved entirely in native Rust via <strong>dynamic SIMD layer streaming (<code>madvise(MADV_DONTNEED)</code>)</strong>, slashing RAM consumption by up to 96% while maintaining state-of-the-art coding benchmarks.</p>
+          <h2>6. Production Model Fleet: Orca, Mink, Owl &amp; Rhino</h2>
+          <p>NioXS organizes local inference into four production model families served consistently across the CLI, <code>/v1/models</code> HTTP gateway, and <code>/ws/cli</code> WebSocket bridge.</p>
 
           <div class="table-container"><table>
-            <thead><tr><th>Model</th><th>Parameters</th><th>Role</th><th>Disk Format</th><th>Net Model RAM</th><th>Process Peak</th><th>Speed (CPU)</th><th>Cognitive Mode</th></tr></thead>
+            <thead><tr><th>Family</th><th>Available Tiers</th><th>Primary Role</th><th>CLI Invocation</th></tr></thead>
             <tbody>
-              <tr><td><strong>NioViper</strong></td><td><strong>100M</strong></td><td>Terminal Swiss Gear &amp; Reflex Oracle</td><td><strong>61.7 MB (Q4_0)</strong></td><td><strong>&lt; 27 MB</strong></td><td><strong>~124 MB</strong></td><td>Sub-20µs</td><td>Instant CLI Reflex</td></tr>
-              <tr><td><strong>NioDolphin</strong></td><td><strong>135M</strong></td><td>Universal Engram Memory (MCP)</td><td><strong>75 MB (IQ4_NL)</strong></td><td><strong>&lt; 28 MB</strong></td><td><strong>~125 MB</strong></td><td>Sub-5ms recall</td><td>Hebbian Memory &amp; NioDB</td></tr>
-              <tr><td><strong>Skate</strong></td><td><strong>135M</strong></td><td>Ambient Desk Companion (v-µLM)</td><td><strong>82.93 MiB (IQ3_XXS)</strong></td><td><strong>33.86–39.25 MiB anonymous*</strong></td><td><strong>98.48–100.64 MiB*</strong></td><td>23–53 w/s*</td><td>8,192-token context</td></tr>
-              <tr><td><strong>Manta</strong></td><td><strong>494M</strong></td><td>Systems Guru &amp; DAG Architect</td><td><strong>254 MB (Q4_0)</strong></td><td><strong>~95 MB</strong></td><td><strong>~195 MB</strong></td><td>20–35 w/s</td><td>&lt;manta_plan&gt; DAGs &amp; Wasm</td></tr>
-              <tr><td><strong>Beluga</strong></td><td><strong>1.54B</strong></td><td>Sovereign Lead Architect</td><td><strong>604 MB (IQ3_XXS)</strong></td><td><strong>~76 MB</strong></td><td><strong>~295 MB</strong></td><td>14–22 tok/s</td><td>Deep &lt;think&gt; CoT Invariants</td></tr>
-              <tr><td><strong>NioRay</strong></td><td><strong>1.54B</strong></td><td>Rapid Code Synthesizer (Full Brain)</td><td><strong>980 MB (Q4_K)</strong></td><td><strong>~88 MB</strong></td><td><strong>~188 MB</strong></td><td>24–28 w/s</td><td><strong>75.6% HumanEval</strong></td></tr>
-              <tr><td><strong>NioApex</strong></td><td><strong>3.09B</strong></td><td>Mini Coding Model (Full Brain)</td><td><strong>1.78 GB</strong></td><td><strong>~135 MB</strong></td><td><strong>~235 MB</strong></td><td>16–22 w/s</td><td><strong>81.7% HumanEval</strong></td></tr>
-              <tr><td><strong>Blue</strong></td><td><strong>3.82B</strong></td><td>Sovereign Reflex Lead (v-µLM Reflex)</td><td><strong>1.40 GB (IQ3_XXS)</strong></td><td><strong>~42 MB</strong></td><td><strong>~192 MB</strong></td><td>7.8 tok/s</td><td>Staff-Engineer Peer</td></tr>
-              <tr><td><strong>Orca Nano</strong></td><td><strong>0.5B×13</strong></td><td>Sovereign Micro-Pod Fleet (Lead + 6 Action + 6 Reasoners)</td><td><strong>~4.9 GB (13×380 MB Q4_K_M)</strong></td><td><strong>~380 MB</strong></td><td><strong>~582 MB</strong></td><td>~20 w/s CPU</td><td><strong>85.37% HumanEval / 84.0% MBPP</strong></td></tr>
-              <tr><td><strong>Orca Mini</strong></td><td><strong>1.5B×13</strong></td><td>Sovereign Mini-Pod Fleet (Lead + 6 Action + 6 Reasoners)</td><td><strong>~12.2 GB (13×941 MB Q4_K_M)</strong></td><td><strong>~941 MB</strong></td><td><strong>~1,839 MB</strong></td><td>8–10 w/s CPU</td><td><strong>86.59% HumanEval / 87.0% MBPP</strong></td></tr>
-              <tr><td><strong>Orca Omni</strong></td><td><strong>0.5B+1.5B</strong></td><td>Hybrid Fast-Pass + Escalation Pod Fleet</td><td><strong>~17.1 GB (Nano + Mini Q4_K_M)</strong></td><td><strong>~380–941 MB</strong></td><td><strong>~582–1,839 MB</strong></td><td>8–20 w/s CPU</td><td><strong>92.07% HumanEval / 89.0% MBPP</strong></td></tr>
-              <tr><td><strong>Tiger</strong></td><td><strong>3.0B</strong></td><td>Sovereign Vibe Coder &amp; Daily Workhorse</td><td><strong>1.96 GB (Q4_K_M)</strong></td><td><strong>~180 MB</strong></td><td><strong>&lt; 720 MB</strong></td><td>25–45 w/s CPU</td><td>Pure-Code Vibe Coder</td></tr>
-            </tbody>
-          </table></div>
-
-          <h3 style="margin-top: 2rem; margin-bottom: 0.75rem;">🧬 The v-µLM (V-MicroLM) Architecture: Reflex, Vector &amp; Companion</h3>
-          <p>Nio's proprietary <strong>v-µLM (V-MicroLM)</strong> architecture organizes execution across three complementary mathematical pillars:</p>
-          <div class="table-container"><table>
-            <thead><tr><th>Pillar</th><th>Role</th><th>Key Models</th><th>Operational SLA</th></tr></thead>
-            <tbody>
-              <tr><td><code>v-µLM Reflex</code></td><td>Instant Grammar &amp; In-Process Decision Engine</td><td><strong>Nano (~0.5M)</strong>, <strong>Mask (1.1M)</strong>, <strong>Micro (5.0M)</strong>, <strong>Mini (7.1M)</strong>, <strong>Viper (100M)</strong></td><td><code>&lt; 28 MB RAM</code>, sub-0.1ms to sub-20µs sampling</td></tr>
-              <tr><td><code>v-µLM Vector</code></td><td>Vector Codebook Lattice &amp; Web Scout</td><td><strong>Mako (150M)</strong></td><td><code>92 MB disk</code>, &gt;0.999 cosine fidelity, wire scraping</td></tr>
-              <tr><td><code>v-µLM Companion</code></td><td>Sovereign Edge Companion Fleet</td><td><strong>Skate (135M)</strong>, <strong>Manta (494M)</strong> &amp; <strong>Beluga (1.54B)</strong></td><td>Memory varies with model and context</td></tr>
-              <tr><td><code>v-µLM Pods</code></td><td>Dynamic Specialist Pod Fleet &amp; Self-Repair</td><td><strong>Orca Nano (0.5B×13)</strong>, <strong>Orca Mini (1.5B×13)</strong> &amp; <strong>Orca Omni (0.5B+1.5B)</strong></td><td><code>85.37%–92.07%</code> HumanEval, <code>0.5B–1.5B</code> active</td></tr>
-            </tbody>
-          </table></div>
-
-          <h3 style="margin-top: 2rem; margin-bottom: 0.75rem;">🤝 State of our v-MicroLM Companion Fleet (Skate, Manta &amp; Beluga)</h3>
-          <p>The <strong>v-MicroLM Companion Fleet</strong> represents Nio's tiered, zero-cloud edge intelligence architecture. Pairing custom <code>v-MicroLM Vector</code> codebooks (<code>IQ3_XXS</code> / <code>IQ4_NL</code>) with dynamic layer streaming and lock-free AVX2 parallelism, each companion tier delivers uncompromising domain specialization strictly within ultralight memory envelopes:</p>
-          <ul style="margin-bottom: 1rem; padding-left: 1.25rem;">
-            <li><strong>Tier 1: Skate (135M)</strong> — <strong>Ambient Desk Companion</strong>. Ambient companion with an 8,192-token context; memory grows with the tokens processed.</li>
-            <li><strong>Tier 2: Manta (494M)</strong> — <strong>Systems Guru &amp; DAG Architect</strong>. High-throughput architectural and RFC planner generating structured <code>&lt;manta_plan&gt;</code> execution DAGs in <code>&lt; 235 MB</code> peak RAM.</li>
-            <li><strong>Tier 3: Beluga (1.54B)</strong> — <strong>Sovereign Lead Architect</strong>. Flagship cognitive companion delivering bit-exact <code>&lt;think&gt;</code> Chain-of-Thought reasoning proofs and system synthesis in <code>&lt; 295 MB</code> peak RAM.</li>
-          </ul>
-
-          <div class="table-container"><table>
-            <thead><tr><th>Metric / Specification</th><th>🐟 Skate</th><th>🦈 Manta</th><th>🐋 Beluga</th><th>🐅 Tiger</th></tr></thead>
-            <tbody>
-              <tr><td><strong>Model Parameters</strong></td><td><strong>135M</strong> (134.5M)</td><td><strong>494M</strong></td><td><strong>1.54B</strong> (28 Layers, 12 Heads)</td><td><strong>3.0B</strong> (36 Layers, Dense)</td></tr>
-              <tr><td><strong>Primary Specialization</strong></td><td>Ambient Desk Companion &amp; Edge Chat</td><td>Systems Guru &amp; DAG Task Planner</td><td>Sovereign Lead Architect &amp; CoT Prover</td><td>Sovereign Vibe Coder &amp; Daily Workhorse</td></tr>
-              <tr><td><strong>Quantization &amp; Format</strong></td><td><code>IQ3_XXS</code> Vector</td><td><code>IQ3_XXS</code> (imatrix conditioned)</td><td><code>IQ3_XXS</code> Layers + <code>IQ4_NL</code> Vocab</td><td><code>Q4_K_M</code> Dense</td></tr>
-              <tr><td><strong>On-Disk Binary Size</strong></td><td><strong>82.93 MiB</strong></td><td><strong>~254 – 318 MB</strong></td><td><strong>604 MB</strong></td><td><strong>1.96 GB (2,007 MiB)</strong></td></tr>
-              <tr><td><strong>Idle Model RAM (Heap)</strong></td><td>Depends on workload</td><td><strong>~75 MB</strong> (reclaims to 74.8 MB)</td><td><strong>~76 MB</strong></td><td><strong>~110 MB</strong></td></tr>
-              <tr><td><strong>Active Process Peak (VmHWM)</strong></td><td><strong>98.48–100.64 MiB*</strong></td><td><strong>~195 – 234 MB</strong></td><td><strong>295.1 MB</strong> <em>(vs 1,312 MB stock)</em></td><td><strong>&lt; 720 MB</strong></td></tr>
-              <tr><td><strong>Inference Rate</strong></td><td><strong>23–53 words/s*</strong></td><td><strong>20–35 words/sec</strong> (~30–45 tok/s)</td><td><strong>21.58 tok/s</strong> (14.4 words/sec)</td><td><strong>25–45 words/s (CPU)</strong> / 75–110 w/s (GPU)</td></tr>
-              <tr><td><strong>Peak Throughput / Burst</strong></td><td>Workload-dependent</td><td><strong>~50 tok/s</strong> burst</td><td><strong>39.7 tok/s</strong> (27.4 w/s on spec hits)</td><td><strong>110+ tok/s</strong> GPU burst</td></tr>
-              <tr><td><strong>Cognitive Invariant</strong></td><td>Strict Zero-Code (deflects to Manta)</td><td>Strict Zero-Code Planner (<code>&lt;manta_plan&gt;</code>)</td><td>Bit-exact <code>&lt;think&gt;...&lt;/think&gt;</code> CoT</td><td>Strict Pure-Code, 0-Filler, Full Modules</td></tr>
-              <tr><td><strong>Target Hardware SLA</strong></td><td>Memory grows with context</td><td>512MB RAM edge nodes &amp; containers</td><td>512MB–1GB RAM systems (Zero GPU)</td><td>Laptops &amp; Workstations with or w/o GPU</td></tr>
-              <tr><td><strong>CLI Direct Invocation</strong></td><td><code>nioxs skate "&lt;prompt&gt;"</code></td><td><code>nioxs manta "&lt;prompt&gt;"</code></td><td><code>nioxs beluga "&lt;prompt&gt;"</code></td><td><code>nioxs tiger "&lt;prompt&gt;"</code></td></tr>
-            </tbody>
-          </table></div>
-
-          <h3 style="margin-top: 2rem; margin-bottom: 0.75rem;">Companion context limits</h3>
-          <p>Skate, Manta, and Beluga use up to <strong>8,192 tokens</strong> on both the native CPU runtime and the GPU runner, capped by each model's declared context length. The context budget includes the prompt and tokens processed during generation. Memory and latency grow with context; the measurements below cover Skate only. Blue's context behavior has not been validated because its weights and tokenizer are not published in the artifact manifest.</p>
-          <p>CPU and GPU companion paths use greedy decoding with shared repetition settings and token suppressions. Manta uses a 128-token repetition history and defaults to 128 generated tokens for prose; explicit limits and the 4,096-token plan-mode budget are preserved. Actual results can differ across hardware kernels. Manta's explicit CLI <code>--plan</code> mode buffers output, validates complete XML and dependency structure, and rejects invalid plans with a nonzero exit status. This checks plan structure, not command correctness; short-task evaluations still show factual errors.</p>
-          <h3 style="margin-top: 2rem; margin-bottom: 0.75rem;">Skate context and memory measurements (v0.5.1)</h3>
-          <p>Skate supports an <strong>8,192-token context</strong>, capped by the model's declared context. Its KV cache grows with tokens processed.</p>
-          <div class="table-container"><table>
-            <thead><tr><th>Test on Intel Core Ultra 5 135H</th><th>Peak anonymous RAM (RssAnon)</th><th>Peak resident RAM (VmHWM)</th><th>Elapsed</th></tr></thead>
-            <tbody>
-              <tr><td>Three short prompts, default CLI</td><td>33.86–39.25 MiB, sampled</td><td>98.48–100.64 MiB</td><td>0.64–1.39 s</td></tr>
-            </tbody>
-          </table></div>
-
-          <h3 style="margin-top: 2rem; margin-bottom: 0.75rem;">⚡ Stock Foundation Models vs. Our Companions Benchmark Suite</h3>
-          <p>Historical companion benchmark figures for Manta and Beluga; measurements vary by hardware, runtime and workload.</p>
-
-          <div class="table-container"><table>
-            <thead><tr><th>Scale Tier</th><th>Upstream Stock Baseline<br><em>(Standard Ollama / llama.cpp Q4_K_M)</em></th><th>Our Companion<br><em>(Native AST-Micro Engine)</em></th><th>Disk Reduction</th><th>Peak Process RAM Reduction (<code>VmHWM</code>)</th><th>Inference Throughput</th></tr></thead>
-            <tbody>
-              <tr>
-                <td><strong>Tier 2 (500M)</strong></td>
-                <td><strong>Stock Qwen 2.5 0.5B</strong><br>&bull; Disk: ~398 MB<br>&bull; Peak RAM: <strong>620 MB</strong></td>
-                <td><strong>Manta (494M)</strong><br>&bull; Disk: <strong>254–318 MB</strong><br>&bull; Peak RAM: <strong>195–234 MB</strong> (74.8 MB idle)</td>
-                <td><strong>20–36% smaller</strong></td>
-                <td><strong>2.6&times; lower RAM</strong><br><em>(620 MB &rarr; 234 MB)</em></td>
-                <td><strong>20–35 words/s</strong><br>(Structured <code>&lt;manta_plan&gt;</code> DAGs)</td>
-              </tr>
-              <tr>
-                <td><strong>Tier 3 (1.5B)</strong></td>
-                <td><strong>Stock Qwen 2.5 1.5B</strong><br>&bull; Disk: 1,020 MB<br>&bull; Peak RAM: <strong>1,312 MB</strong></td>
-                <td><strong>Beluga (1.54B)</strong><br>&bull; Disk: <strong>604 MB</strong><br>&bull; Peak RAM: <strong>295.1 MB</strong> (&lt; 300 MB)</td>
-                <td><strong>41% smaller</strong></td>
-                <td><strong>4.4&times; lower RAM</strong><br><em>(1,312 MB &rarr; 295.1 MB)</em></td>
-                <td><strong>21.58 tok/s</strong> (14.4 words/s)<br>Burst up to <strong>39.7 tok/s</strong> (27.4 w/s)</td>
-              </tr>
-              <tr>
-                <td><strong>Daily Workhorse (3B)</strong></td>
-                <td><strong>Stock Qwen 2.5 Coder 3B</strong><br>&bull; Disk: 2.0 GB<br>&bull; Peak RAM: <strong>~3.8 GB</strong></td>
-                <td><strong>Tiger (3.0B Vibe Coder)</strong><br>&bull; Disk: <strong>1.96 GB</strong><br>&bull; Peak RAM: <strong>&lt; 720 MB</strong> (CPU)</td>
-                <td><strong>Identical size</strong></td>
-                <td><strong>5.2&times; lower RAM</strong><br><em>(3.8 GB &rarr; &lt; 720 MB)</em></td>
-                <td><strong>25–45 words/s</strong> (CPU)<br>Production Modules, 0-Filler</td>
-              </tr>
-            </tbody>
-          </table></div>
-
-          <h3 style="margin-top: 2rem; margin-bottom: 0.75rem;">🐅 Tiger (3.0B) vs Stock Foundation Coders: Side-by-Side Comparison</h3>
-          <p>Direct empirical comparison between Stock Qwen 2.5 Coder 3B in standard deployment (Ollama / llama.cpp Q4_K_M) and Tiger running inside the native sovereign NioXS engine:</p>
-
-          <div class="table-container"><table>
-            <thead><tr><th>Technical Dimension</th><th>Stock Qwen 2.5 Coder 3B (Standard Ollama / llama.cpp Q4_K_M)</th><th>Tiger (3.0B) (Sovereign Vibe Coder &amp; Daily Workhorse)</th></tr></thead>
-            <tbody>
-              <tr><td><strong>Model Parameters</strong></td><td>3.09 Billion Dense (100% Active / Token)</td><td>3.09 Billion (36 Layers, Dense Q4_K_M)</td></tr>
-              <tr><td><strong>Specialization &amp; Role</strong></td><td>General conversational code chatbot</td><td><strong>Sovereign Vibe Coder &amp; Daily Systems Workhorse</strong> (NOT a companion)</td></tr>
-              <tr><td><strong>Conversational Filler</strong></td><td>Apologies, pleasantries, preambles, disclaimers</td><td><strong>Zero conversational filler</strong> (immediate compilable code &amp; modules)</td></tr>
-              <tr><td><strong>Coding Capability</strong></td><td>Short snippet generation</td><td><strong>Complete production-grade modules, refactors, and tests</strong></td></tr>
-              <tr><td><strong>Weight Quantization</strong></td><td><code>Q4_K_M</code> (2.0 GB Dense)</td><td><code>Q4_K_M</code> Dense (1.96 GB total)</td></tr>
-              <tr><td><strong>Disk Storage Footprint</strong></td><td><strong>2.0 GB</strong></td><td><strong>1.96 GB (2,007 MiB)</strong></td></tr>
-              <tr><td><strong>Active Memory Model</strong></td><td>Full 3.09B GGUF pinned in system RAM</td><td><strong>mmap zero-copy streaming</strong></td></tr>
-              <tr><td><strong>Target RAM Envelope (CPU)</strong></td><td><strong>&gt; 3.2 GB – 4.0 GB RAM</strong></td><td><strong>&lt; 720 MB Peak Resident RAM</strong> on CPU</td></tr>
-              <tr><td><strong>GPU Offload (4GB/6GB GPU)</strong></td><td>Often struggles with KV overhead</td><td>36 / 36 Layers offloaded (100% fits in 4GB/6GB VRAM)</td></tr>
-              <tr><td><strong>Decode Throughput</strong></td><td>~12–18 words/s (CPU)</td><td><strong>25–45 words/s (CPU)</strong> / 75–110 words/s (Laptop GPU)</td></tr>
-              <tr><td><strong>CLI Direct Invocation</strong></td><td><code>ollama run qwen2.5-coder:3b</code></td><td><code>nioxs tiger "&lt;prompt&gt;"</code> / <code>nioxs pull tiger</code></td></tr>
-            </tbody>
-          </table></div>
-
-          <h3 style="margin-top: 2rem; margin-bottom: 0.75rem;">🐋 Beluga vs Stock Qwen 2.5 (1.5B): Side-by-Side Comparison</h3>
-          <p>Direct empirical comparison between Stock Qwen 2.5 1.5B in standard deployment (Ollama / llama.cpp) and Beluga running inside the native sovereign NioXS engine on pure CPU:</p>
-
-          <div class="table-container"><table>
-            <thead><tr><th>Technical Dimension</th><th>Stock Qwen 2.5 1.5B (Standard Ollama / llama.cpp)</th><th>Beluga (Sovereign NioXS Engine)</th></tr></thead>
-            <tbody>
-              <tr><td><strong>Model Parameters</strong></td><td>1.54 Billion (28 Layers, 12 Heads, 2 KV Heads)</td><td>1.54 Billion (28 Layers, 12 Heads, 2 KV Heads)</td></tr>
-              <tr><td><strong>Vocabulary Coverage</strong></td><td>151,936 BPE Tokens</td><td>151,936 BPE Tokens (100% stock identical)</td></tr>
-              <tr><td><strong>Reasoning Engine</strong></td><td>&lt;think&gt;...&lt;/think&gt; Chain-of-Thought</td><td>&lt;think&gt;...&lt;/think&gt; Chain-of-Thought (100% bit-exact)</td></tr>
-              <tr><td><strong>Weight Quantization</strong></td><td><code>Q4_K_M</code> (Standard 4.5-bit block quantization)</td><td><code>IQ3_XXS</code> (Layers) + <code>IQ4_NL</code> (Vocab codebook)</td></tr>
-              <tr><td><strong>Disk Storage Footprint</strong></td><td><strong>1,020 MB (1.02 GB)</strong></td><td><strong>604 MB (0.60 GB)</strong> (41% smaller)</td></tr>
-              <tr><td><strong>True Peak Process RAM (VmHWM)</strong></td><td><strong>1,312 MB (1.31 GB)</strong></td><td><strong>295.1 MB (0.29 GB)</strong> (4.4× lower RAM)</td></tr>
-              <tr><td><strong>Minimum Hardware RAM Required</strong></td><td><strong>2 GB – 4 GB free RAM</strong> (OOMs below 2 GB)</td><td><strong>&lt; 350 MB free RAM</strong> (Runs on 512MB systems)</td></tr>
-              <tr><td><strong>Runtime Engine</strong></td><td>GGML / llama.cpp runtime</td><td>Custom Sovereign <code>AST-Micro</code> Engine (Pure Rust)</td></tr>
-              <tr><td><strong>CPU Execution Strategy</strong></td><td>Standard Autoregressive (1 token per pass)</td><td>Speculative Trio + Asymmetric Zero-Penalty Verification</td></tr>
-              <tr><td><strong>CPU Parallelism</strong></td><td>OpenMP / standard thread pool</td><td>Lock-Free SpinThreadPool pinned to physical P-cores (<code>NUM_WORKERS = 6</code>)</td></tr>
-              <tr><td><strong>Memory Management</strong></td><td>Full GGUF file mmapped and held in physical RAM</td><td>Dynamic Layer Streaming with aggressive OS page eviction (<code>MADV_DONTNEED</code>)</td></tr>
-              <tr><td><strong>KV Cache Architecture</strong></td><td>Full static context buffer (112 MB for 4K context)</td><td>Rolling localized cache with zero-allocation reuse</td></tr>
-              <tr><td><strong>Measured Decode Rate (Pure CPU)</strong></td><td><strong>22.30 tok/s (16.06 words/sec)</strong></td><td><strong>21.58 tok/s (14.40 words/sec)</strong></td></tr>
-              <tr><td><strong>Peak Burst Rate</strong></td><td>Flat 22.3 tok/s (No multi-token burst)</td><td>Up to <strong>39.7 tok/s (27.4 words/sec)</strong> on subword hits</td></tr>
-              <tr><td><strong>Zero GPU Offload</strong></td><td>Supported, but requires &gt; 1.5 GB RAM</td><td>Supported, guaranteed strictly &lt; 350 MB RAM</td></tr>
+              <tr><td><strong>Orca</strong></td><td><code>orca-xxs</code>, <code>orca-xs</code>, <code>orca-s</code>, <code>orca-nano</code>, <code>orca-mini</code>, <code>orca-omni</code>, <code>orca-packs</code></td><td>Multi-pod coding &amp; <code>--verify</code> self-repair</td><td><code>nioxs orca-nano "&lt;prompt&gt;"</code></td></tr>
+              <tr><td><strong>Mink</strong></td><td><code>mink-xxs</code>, <code>mink-xs</code>, <code>mink-s</code>, <code>mink-1.5b</code>, <code>mink-pro-3b</code></td><td>Fast local assistant, drafting &amp; structured edits</td><td><code>nioxs mink "&lt;prompt&gt;"</code></td></tr>
+              <tr><td><strong>Owl</strong></td><td><code>owl-xs</code>, <code>owl</code></td><td>Ultra-lightweight edge &amp; quick triage</td><td><code>nioxs owl "&lt;prompt&gt;"</code></td></tr>
+              <tr><td><strong>Rhino</strong></td><td><code>rhino-flash</code>, <code>rhino-pro-flash</code>, <code>rhino</code>, <code>rhino-pro</code>, <code>rhino-max</code>, <code>rhino-pro-max</code></td><td>High-reasoning parallel Lead + Think synthesis (up to 4B)</td><td><code>nioxs rhino "&lt;prompt&gt;"</code></td></tr>
             </tbody>
           </table></div>
         </section>
@@ -738,12 +582,12 @@ nioxs viper plugin list</code></pre>
 
           <div class="code-wrapper">
             <button class="copy-btn" type="button">Copy</button>
-            <pre><code class="language-bash"># Install packages directly into the Viper isolated sandbox
-nioxs viper plugin install duckdb
-nioxs viper plugin install tree-sitter
+            <pre><code class="language-bash"># Install packages directly into the isolated sandbox
+nioxs plugin install duckdb
+nioxs plugin install tree-sitter
 
 # List installed plugins
-nioxs viper plugin list</code></pre>
+nioxs plugin list</code></pre>
           </div>
 
           <h3>Custom User Automation Scripts</h3>
@@ -751,7 +595,7 @@ nioxs viper plugin list</code></pre>
           <ol>
             <li>Create a <code>.py</code> file in <code>~/.nioxs/plugins/my_plugin.py</code>.</li>
             <li>Define a top-level <code>def run(prompt: str) -&gt; str</code> function.</li>
-            <li>NioNano and NioViper detect the plugin and execute it in a bounded, timed subprocess.</li>
+            <li>NioNano detects the plugin and executes it in a bounded, timed subprocess.</li>
           </ol>
 
           <h3>Example Plugin</h3>
@@ -866,7 +710,7 @@ def run(prompt: str) -> str:
           <div class="faq-item"><h3>Will a general question read my project files?</h3><p>No. NioFlow routes general questions directly and only asks for project evidence when the task depends on the current project.</p></div>
           <div class="faq-item"><h3>Does NioHelm approve changes?</h3><p>Helm reports Go, Conditional Go, or No-Go from evidence. The calling agent still enforces its approval policy before a tool runs.</p></div>
           <div class="faq-item"><h3>Can I use NioThinker without Helm?</h3><p>Yes. Direct Thinker runs its bounded three phases without Helm by default. Add <code>--with-helm</code> when you want a final decision.</p></div>
-          <div class="faq-item"><h3>How does NioXS compare to a traditional reverse proxy?</h3><p>Unlike raw proxies, NioXS embeds NioViper (Terminal Swiss Gear), NioRay (1.54B Code Synthesizer), NioNano, Anti-Hallucination AST symbol validation, and cryptographic action logging in NioDB.</p></div>
+          <div class="faq-item"><h3>How does NioXS compare to a traditional reverse proxy?</h3><p>Unlike raw proxies, NioXS embeds local Orca, Mink, Owl, and Rhino model fleets, NioNano, Anti-Hallucination AST symbol validation, and cryptographic action logging in NioDB.</p></div>
           <div class="faq-item"><h3>Where can I find the API and setup details?</h3><p>See the <a href="https://github.com/nio-labs/nio-xs/blob/main/README.md" target="_blank" rel="noreferrer">README</a>, <a href="https://github.com/nio-labs/nio-xs/blob/main/docs/DEVELOPMENT.md" target="_blank" rel="noreferrer">development guide</a>, and <a href="https://github.com/nio-labs/nio-xs/blob/main/contracts/README.md" target="_blank" rel="noreferrer">API contracts</a>.</p></div>
         </section>
         <!-- 16. WHEN TO USE NIOXS VS NIOXXS -->
