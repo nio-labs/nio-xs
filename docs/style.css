@@ -304,7 +304,7 @@ h3 {
 
 p {
   margin-bottom: 15px;
-  color: #333a41;
+  color: var(--text-secondary);
   font-size: 14px;
 }
 
@@ -316,7 +316,7 @@ ul, ol {
 
 li {
   margin-bottom: 8px;
-  color: #333a41;
+  color: var(--text-secondary);
 }
 
 strong {
@@ -344,7 +344,7 @@ code[class*="language-"],
 code:not([class*="language-"]) {
   font-size: 13.5px;
   background-color: var(--bg-secondary);
-  color: #0969da;
+  color: var(--accent-color);
   padding: 2px 6px;
   border-radius: 4px;
   border: 1px solid var(--border-color);
@@ -352,13 +352,13 @@ code:not([class*="language-"]) {
 
 pre[class*="language-"] {
   font-size: 13.5px !important;
-  background-color: #f6f8fa !important;
-  border: 1px solid #d0d7de !important;
+  background-color: var(--code-bg) !important;
+  border: 1px solid var(--border-color) !important;
   border-radius: 8px !important;
   padding: 16px !important;
   margin-bottom: 20px !important;
   overflow-x: auto;
-  color: #1f2328 !important;
+  color: var(--text-primary) !important;
 }
 
 /* High-Contrast Syntax Colors */
@@ -422,8 +422,16 @@ pre[class*="language-"] {
   font-family: var(--font-mono);
   font-size: 12.5px;
   line-height: 1.4;
-  color: #0969da;
+  color: var(--accent-color);
   margin-bottom: 24px;
+}
+
+.architecture-diagram pre code,
+pre code {
+  background-color: transparent !important;
+  border: none !important;
+  padding: 0 !important;
+  color: inherit !important;
 }
 
 /* Tables */
@@ -452,7 +460,7 @@ th {
 td {
   padding: 10px 14px;
   border-bottom: 1px solid var(--border-color);
-  color: #333a41;
+  color: var(--text-secondary);
 }
 
 tr:last-child td {
@@ -460,7 +468,7 @@ tr:last-child td {
 }
 
 tr:nth-child(even) td {
-  background-color: rgba(246, 248, 250, 0.6);
+  background-color: color-mix(in srgb, var(--bg-secondary) 60%, transparent);
 }
 
 /* Callout Banners */
@@ -473,15 +481,15 @@ tr:nth-child(even) td {
 }
 
 .callout-info {
-  background-color: rgba(9, 105, 218, 0.06);
+  background-color: color-mix(in srgb, var(--accent-color) 8%, transparent);
   border-left: 4px solid var(--accent-color);
-  color: #1f2328;
+  color: var(--text-primary);
 }
 
 .callout-success {
-  background-color: rgba(26, 127, 55, 0.08);
+  background-color: color-mix(in srgb, var(--success-color) 10%, transparent);
   border-left: 4px solid var(--success-color);
-  color: #1f2328;
+  color: var(--text-primary);
 }
 
 /* FAQ Items */
@@ -546,10 +554,10 @@ tr:nth-child(even) td {
 .capsule-hero h1 { font-size: clamp(32px, 3.3vw, 46px); line-height: 1.16; letter-spacing: -1.7px; margin-bottom: 22px; }
 .capsule-intro { font-size: 15px; line-height: 1.8; }
 .capsule-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 22px; }
-.capsule-button { display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--accent-color); border-radius: 7px; padding: 10px 14px; background: var(--accent-color); color: white; font-size: 12px; font-weight: 600; line-height: 1.5; }
-.capsule-button:hover { background: var(--accent-hover); border-color: var(--accent-hover); color: white; text-decoration: none; }
-.capsule-button-secondary { color: var(--accent-color); background: white; }
-.capsule-button-secondary:hover { color: var(--accent-color); background: var(--accent-glow); }
+.capsule-button { display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--accent-color); border-radius: 7px; padding: 10px 14px; background: var(--accent-color); color: var(--on-accent-fg, #ffffff); font-size: 12px; font-weight: 600; line-height: 1.5; }
+.capsule-button:hover { background: var(--accent-hover); border-color: var(--accent-hover); color: var(--on-accent-fg, #ffffff); text-decoration: none; }
+.capsule-button-secondary { color: var(--text-primary); background: var(--bg-secondary); border-color: var(--border-color); }
+.capsule-button-secondary:hover { color: var(--accent-color); background: var(--accent-glow); border-color: var(--accent-color); }
 .capsule-artifact { background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: 12px; overflow: hidden; box-shadow: 0 12px 32px rgba(31,35,40,.06); }
 .capsule-file-heading { display: flex; gap: 12px; align-items: center; padding: 22px 18px; background: white; border-bottom: 1px solid var(--border-color); }
 .capsule-file-icon { display: grid; place-items: center; width: 48px; height: 58px; flex-shrink: 0; border: 1px solid #9cc4f4; border-radius: 5px 12px 5px 5px; color: var(--accent-color); background: var(--accent-glow); font-weight: 700; font-size: 12px; }
