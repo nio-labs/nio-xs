@@ -166,6 +166,10 @@ fn build_cli_args(req: &WsCliRequest) -> Vec<String> {
         if model.contains("max") {
             args.push("--max".to_string());
         }
+        #[cfg(all(target_os = "windows", target_arch = "aarch64"))]
+        if std::env::var_os("NIOXS_DEVICE").is_none() {
+            args.push("--cpu".to_string());
+        }
         args.push("-n".to_string());
         args.push(max_tok);
         args.push(combined);
@@ -263,21 +267,21 @@ async fn handle_ws_cli(mut socket: WebSocket) {
 
     let mut stdout = child.stdout.take().expect("piped stdout");
     let mut stderr = child.stderr.take().expect("piped stderr");
-    let stderr_task = tokio::spawn(async move {
-        let mut s = String::new();
-        let _ = stderr.read_to_string(&mut s).await;
-        s
-    });
 
-    let mut buf = [0u8; 4096];
+    let mut out_buf = [0u8; 4096];
+    let mut err_buf = [0u8; 2048];
+    let mut err_line_buf = String::new();
+    let mut err_full = String::new();
+    let mut stdout_done = false;
+    let mut stderr_done = false;
     let mut cancelled = false;
-    loop {
+    while !stdout_done || !stderr_done {
         tokio::select! {
-            read_res = stdout.read(&mut buf) => {
+            read_res = stdout.read(&mut out_buf), if !stdout_done => {
                 match read_res {
-                    Ok(0) => break,
+                    Ok(0) | Err(_) => stdout_done = true,
                     Ok(n) => {
-                        let text = String::from_utf8_lossy(&buf[..n]).to_string();
+                        let text = String::from_utf8_lossy(&out_buf[..n]).to_string();
                         if socket
                             .send(WsMessage::Text(json!({"type":"chunk","content":text}).to_string()))
                             .await
@@ -287,7 +291,32 @@ async fn handle_ws_cli(mut socket: WebSocket) {
                             break;
                         }
                     }
-                    Err(_) => break,
+                }
+            }
+            err_res = stderr.read(&mut err_buf), if !stderr_done => {
+                match err_res {
+                    Ok(0) | Err(_) => stderr_done = true,
+                    Ok(n) => {
+                        let chunk = String::from_utf8_lossy(&err_buf[..n]).to_string();
+                        err_full.push_str(&chunk);
+                        err_line_buf.push_str(&chunk);
+                        while let Some(pos) = err_line_buf.find('\n') {
+                            let line = err_line_buf[..pos].trim().to_string();
+                            err_line_buf.drain(..pos + 1);
+                            if !line.is_empty()
+                                && socket
+                                    .send(WsMessage::Text(json!({"type":"status","message":line}).to_string()))
+                                    .await
+                                    .is_err()
+                            {
+                                cancelled = true;
+                                break;
+                            }
+                        }
+                        if cancelled {
+                            break;
+                        }
+                    }
                 }
             }
             ws_in = socket.recv() => {
@@ -312,7 +341,7 @@ async fn handle_ws_cli(mut socket: WebSocket) {
     }
 
     let status = child.wait().await;
-    let err_out = stderr_task.await.unwrap_or_default();
+    let err_out = err_full;
     let ok = status.as_ref().is_ok_and(|s| s.success());
     if !ok {
         let msg = if err_out.trim().is_empty() {
