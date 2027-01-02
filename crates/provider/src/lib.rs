@@ -166,10 +166,6 @@ fn build_cli_args(req: &WsCliRequest) -> Vec<String> {
         if model.contains("max") {
             args.push("--max".to_string());
         }
-        #[cfg(all(target_os = "windows", target_arch = "aarch64"))]
-        if std::env::var_os("NIOXS_DEVICE").is_none() {
-            args.push("--cpu".to_string());
-        }
         args.push("-n".to_string());
         args.push(max_tok);
         args.push(combined);
