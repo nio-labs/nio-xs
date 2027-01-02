@@ -290,3 +290,4 @@ nioxs pull all
 - **Models & Weights (`nio-xs-models`, `nio-orca`, `nio-mink`, `nio-tiny`):** Licensed under **Business Source License 1.1 (`BSL 1.1`)**.
 - **Model Distribution:** Standard 32-byte SIMD block-aligned GGUF (`IQ3_XXS` / `Q4_0` / `Q4_K_M`).
 - **Privacy First:** 100% local in-process inference. Zero data telemetry, zero cloud token fees.
+- **Documentation UI:** Built with [**Oniya UI**](https://github.com/oniya-labs/oniya-ui) ([`@oniya-labs/ui`](https://www.npmjs.com/package/@oniya-labs/ui)).
